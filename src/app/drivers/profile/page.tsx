@@ -5,12 +5,12 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  User, Mail, Phone, MapPin, IdCard, Calendar, Shield, Car, FileText,
-  Lock, Bell, Activity, LogOut, Camera, Upload, X, Loader2, CheckCircle,
-  AlertTriangle, ChevronRight, Clock, Key, Eye, EyeOff, Send, Edit,
+  User, Mail, Phone, IdCard, Calendar, Shield, Car, FileText,
+  Lock, Bell, Activity, LogOut, Camera, X, Loader2, CheckCircle,
+  AlertTriangle, ChevronRight, Key, Eye, EyeOff, Send, Edit,
 } from "lucide-react";
-import DriverShell from "../../components/driver/DriverShell";
-import { changePassword } from "../../../lib/firebase/password";
+import DriverShell from "../..//components/driver/DriverShell";
+import { changePassword } from "../../..//lib/firebase/password";
 
 /* ---------- Types ---------- */
 interface Driver {
@@ -127,9 +127,11 @@ export default function DriverProfilePage() {
   const [data, setData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeSection, setActiveSection] = useState<"overview" | "personal" | "documents" | "security" | "preferences" | "activity">("overview");
+  const [activeSection, setActiveSection] = useState<
+    "overview" | "personal" | "documents" | "security" | "preferences" | "activity"
+  >("overview");
 
-  // Personal edit state
+  // Personal edit
   const [editingPersonal, setEditingPersonal] = useState(false);
   const [personalForm, setPersonalForm] = useState({
     preferred_name: "",
@@ -142,11 +144,11 @@ export default function DriverProfilePage() {
   });
   const [savingPersonal, setSavingPersonal] = useState(false);
 
-  // Photo upload
+  // Photo
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
-  // Correction request
+  // Correction
   const [showCorrection, setShowCorrection] = useState(false);
   const [correctionForm, setCorrectionForm] = useState({ field_name: "", requested_value: "", reason: "" });
   const [submittingCorrection, setSubmittingCorrection] = useState(false);
@@ -172,7 +174,6 @@ export default function DriverProfilePage() {
       if (!res.ok) throw new Error(`Failed to load profile (${res.status})`);
       const json: ProfileData = await res.json();
       setData(json);
-      // Seed personal form
       setPersonalForm({
         preferred_name: json.driver.preferred_name ?? "",
         phone: json.driver.phone ?? "",
@@ -246,7 +247,8 @@ export default function DriverProfilePage() {
     }
     setSubmittingCorrection(true);
     try {
-      const currentValue = correctionForm.field_name === "full_name" ? data?.driver.full_name
+      const currentValue =
+        correctionForm.field_name === "full_name" ? data?.driver.full_name
         : correctionForm.field_name === "email" ? data?.driver.email
         : correctionForm.field_name === "national_id" ? data?.driver.national_id
         : correctionForm.field_name === "license_number" ? data?.driver.license_number
@@ -296,9 +298,11 @@ export default function DriverProfilePage() {
       setTimeout(() => { setShowPwdForm(false); setPwdSuccess(false); }, 2000);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to change password";
-      setPwdError(msg.includes("wrong-password") || msg.includes("invalid-credential")
-        ? "Current password is incorrect"
-        : msg);
+      setPwdError(
+        msg.includes("wrong-password") || msg.includes("invalid-credential")
+          ? "Current password is incorrect"
+          : msg
+      );
     } finally {
       setChangingPwd(false);
     }
@@ -325,7 +329,6 @@ export default function DriverProfilePage() {
       });
     } catch (err) {
       console.error("Failed to save preferences:", err);
-      // Revert on failure
       setData({ ...data, notificationPreferences: current });
     } finally {
       setSavingPrefs(false);
@@ -340,6 +343,18 @@ export default function DriverProfilePage() {
       console.error("Logout error:", err);
     }
     router.replace("/auth/login");
+  };
+
+  /* ---------- Send reset email ---------- */
+  const sendReset = async () => {
+    if (!data) return;
+    try {
+      const { sendPasswordReset } = await import("../../../lib/firebase/password");
+      await sendPasswordReset(data.driver.email);
+      alert("Password reset email sent to " + data.driver.email);
+    } catch {
+      alert("Failed to send reset email");
+    }
   };
 
   /* ---------- Render ---------- */
@@ -415,10 +430,8 @@ export default function DriverProfilePage() {
       {/* ============ OVERVIEW ============ */}
       {activeSection === "overview" && (
         <div className="space-y-4">
-          {/* Header */}
           <div className="bg-white border border-slate-200 rounded-xl p-5">
             <div className="flex flex-col sm:flex-row gap-5">
-              {/* Photo */}
               <div className="flex flex-col items-center">
                 <div className="relative w-24 h-24 rounded-full bg-slate-100 overflow-hidden border-2 border-slate-200">
                   {d.photo_url ? (
@@ -450,7 +463,6 @@ export default function DriverProfilePage() {
                 </button>
               </div>
 
-              {/* Basic info */}
               <div className="flex-1">
                 <div className="flex items-start justify-between gap-3 flex-wrap">
                   <div>
@@ -475,7 +487,6 @@ export default function DriverProfilePage() {
             </div>
           </div>
 
-          {/* Assigned vehicle summary */}
           {data.vehicle ? (
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="flex items-center justify-between mb-3">
@@ -487,7 +498,7 @@ export default function DriverProfilePage() {
                 </Link>
               </div>
               <div className="flex items-center gap-4">
-                <div className="w-16 h-16 bg-slate-100 rounded-lg overflow-hidden flex-shrink-0">
+                <div className="w-16 h-16 bg-slate-100 rounded-lg overflow-hidden shrink-0">
                   {data.vehicle.photo_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={data.vehicle.photo_url} alt="Vehicle" className="w-full h-full object-cover" />
@@ -515,7 +526,6 @@ export default function DriverProfilePage() {
             </div>
           )}
 
-          {/* Licence */}
           <div className="bg-white border border-slate-200 rounded-xl p-5">
             <h3 className="text-sm font-semibold text-slate-900 mb-3 flex items-center gap-2">
               <IdCard className="w-4 h-4" /> Driving licence
@@ -527,12 +537,14 @@ export default function DriverProfilePage() {
               <InfoRow icon={Calendar} label="Expires" value={fmtDate(d.license_expiry_date)} />
             </div>
             {d.license_expiry_date && getExpiryWarning(d.license_expiry_date) && (
-              <div className={`mt-3 flex items-start gap-2 p-3 rounded-md border ${
-                getExpiryWarning(d.license_expiry_date)!.severity === "expired"
-                  ? "bg-rose-50 border-rose-200 text-rose-800"
-                  : "bg-amber-50 border-amber-200 text-amber-800"
-              }`}>
-                <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <div
+                className={`mt-3 flex items-start gap-2 p-3 rounded-md border ${
+                  getExpiryWarning(d.license_expiry_date)!.severity === "expired"
+                    ? "bg-rose-50 border-rose-200 text-rose-800"
+                    : "bg-amber-50 border-amber-200 text-amber-800"
+                }`}
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <p className="text-xs">{getExpiryWarning(d.license_expiry_date)!.message}</p>
               </div>
             )}
@@ -543,7 +555,6 @@ export default function DriverProfilePage() {
       {/* ============ PERSONAL ============ */}
       {activeSection === "personal" && (
         <div className="space-y-4">
-          {/* Editable fields */}
           <div className="bg-white border border-slate-200 rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-sm font-semibold text-slate-900">Contact information</h3>
@@ -632,7 +643,6 @@ export default function DriverProfilePage() {
             </div>
           </div>
 
-          {/* Emergency contact */}
           <div className="bg-white border border-slate-200 rounded-xl p-5">
             <h3 className="text-sm font-semibold text-slate-900 mb-4">Emergency contact</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -678,7 +688,6 @@ export default function DriverProfilePage() {
             </div>
           </div>
 
-          {/* Restricted fields */}
           <div className="bg-white border border-slate-200 rounded-xl p-5">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-semibold text-slate-900">Official information</h3>
@@ -698,7 +707,6 @@ export default function DriverProfilePage() {
             </div>
           </div>
 
-          {/* Employment */}
           <div className="bg-white border border-slate-200 rounded-xl p-5">
             <h3 className="text-sm font-semibold text-slate-900 mb-4">Employment</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -709,7 +717,6 @@ export default function DriverProfilePage() {
             </div>
           </div>
 
-          {/* Correction request modal */}
           {showCorrection && (
             <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
               <div className="bg-white rounded-xl p-5 w-full max-w-md">
@@ -769,7 +776,6 @@ export default function DriverProfilePage() {
             </div>
           )}
 
-          {/* Correction requests list */}
           {data.correctionRequests.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <h3 className="text-sm font-semibold text-slate-900 mb-3">Correction requests</h3>
@@ -778,7 +784,7 @@ export default function DriverProfilePage() {
                   <div key={r.id} className="py-2.5 flex items-center justify-between gap-3">
                     <div>
                       <p className="text-sm font-medium text-slate-900 capitalize">{r.field_name.replace(/_/g, " ")}</p>
-                      <p className="text-xs text-slate-500">→ "{r.requested_value}"</p>
+                      <p className="text-xs text-slate-500">&rarr; &ldquo;{r.requested_value}&rdquo;</p>
                     </div>
                     <StatusPill status={r.status} />
                   </div>
@@ -808,7 +814,7 @@ export default function DriverProfilePage() {
                 return (
                   <div key={doc.id} className="py-3 flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-md bg-slate-100 flex items-center justify-center flex-shrink-0">
+                      <div className="w-9 h-9 rounded-md bg-slate-100 flex items-center justify-center shrink-0">
                         <FileText className="w-4 h-4 text-slate-500" />
                       </div>
                       <div className="min-w-0">
@@ -910,14 +916,14 @@ export default function DriverProfilePage() {
 
                 {pwdError && (
                   <div className="flex items-start gap-2 p-3 bg-rose-50 border border-rose-200 rounded-md">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                     <p className="text-xs text-rose-700">{pwdError}</p>
                   </div>
                 )}
 
                 {pwdSuccess && (
                   <div className="flex items-start gap-2 p-3 bg-emerald-50 border border-emerald-200 rounded-md">
-                    <CheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
+                    <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     <p className="text-xs text-emerald-700">Password changed successfully</p>
                   </div>
                 )}
@@ -949,15 +955,7 @@ export default function DriverProfilePage() {
               Forgot your password? A reset link can be sent to your email.
             </p>
             <button
-              onClick={async () => {
-                const { sendPasswordReset } = await import("../../../lib/firebase/password");
-                try {
-                  await sendPasswordReset(d.email);
-                  alert("Password reset email sent to " + d.email);
-                } catch {
-                  alert("Failed to send reset email");
-                }
-              }}
+              onClick={sendReset}
               className="inline-flex items-center gap-2 px-3 py-2 text-sm border border-slate-200 rounded-md text-slate-700 hover:bg-slate-50"
             >
               <Mail className="w-4 h-4" /> Send password reset email
@@ -967,7 +965,7 @@ export default function DriverProfilePage() {
           <div className="bg-white border border-slate-200 rounded-xl p-5">
             <h3 className="text-sm font-semibold text-slate-900 mb-2">Logout</h3>
             <p className="text-sm text-slate-600 mb-3">
-              Sign out from this device. Youll need to log in again to access the portal.
+              Sign out from this device. You&apos;ll need to log in again to access the portal.
             </p>
             <button
               onClick={logout}
@@ -1051,7 +1049,7 @@ export default function DriverProfilePage() {
             <div className="divide-y divide-slate-100">
               {data.activity.map((a) => (
                 <div key={a.id} className="py-2.5 flex items-start gap-3">
-                  <div className="w-2 h-2 rounded-full bg-blue-400 mt-2 flex-shrink-0" />
+                  <div className="w-2 h-2 rounded-full bg-blue-400 mt-2 shrink-0" />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm text-slate-900 capitalize">
                       {a.action} on <span className="font-medium">{a.table_name.replace(/_/g, " ")}</span>
@@ -1092,7 +1090,7 @@ function Field({ label, editing, children }: { label: string; editing: boolean; 
 function InfoRow({ icon: Icon, label, value }: { icon: React.ElementType; label: string; value: string }) {
   return (
     <div className="flex items-start gap-2">
-      <Icon className="w-3.5 h-3.5 text-slate-400 mt-1 flex-shrink-0" />
+      <Icon className="w-3.5 h-3.5 text-slate-400 mt-1 shrink-0" />
       <div className="min-w-0">
         <p className="text-xs text-slate-500">{label}</p>
         <p className="text-sm text-slate-900 capitalize truncate">{value}</p>
