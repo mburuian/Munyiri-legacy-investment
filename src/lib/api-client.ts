@@ -2,7 +2,7 @@
 import { auth } from './firebase/config';
 
 class ApiClient {
-  private async getToken() {
+  private async getToken(): Promise<string> {
     const user = auth.currentUser;
     if (!user) {
       throw new Error('No authenticated user');
@@ -32,7 +32,6 @@ class ApiClient {
         // Token might be expired, try to refresh once
         const newToken = await auth.currentUser?.getIdToken(true);
         if (newToken) {
-          // Retry with new token
           const retryResponse = await fetch(endpoint, {
             ...options,
             headers: {
@@ -40,17 +39,16 @@ class ApiClient {
               'Authorization': `Bearer ${newToken}`,
             },
           });
-          
+
           if (retryResponse.ok) {
             return retryResponse.json();
           }
         }
-        
-        // If still unauthorized, throw error
+
         throw new Error('Session expired. Please login again.');
       }
-      
-      const error = await response.json().catch(() => ({}));
+
+      const error = (await response.json().catch(() => ({}))) as { error?: string };
       throw new Error(error.error || `API request failed with status ${response.status}`);
     }
 
@@ -61,21 +59,21 @@ class ApiClient {
     return this.request<T>(endpoint);
   }
 
-  async post<T>(endpoint: string, data: any) {
+  async post<T, B = unknown>(endpoint: string, data: B) {
     return this.request<T>(endpoint, {
       method: 'POST',
       body: JSON.stringify(data),
     });
   }
 
-  async put<T>(endpoint: string, data: any) {
+  async put<T, B = unknown>(endpoint: string, data: B) {
     return this.request<T>(endpoint, {
       method: 'PUT',
       body: JSON.stringify(data),
     });
   }
 
-  async patch<T>(endpoint: string, data: any) {
+  async patch<T, B = unknown>(endpoint: string, data: B) {
     return this.request<T>(endpoint, {
       method: 'PATCH',
       body: JSON.stringify(data),

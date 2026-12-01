@@ -6,9 +6,8 @@ import {
   sendPasswordResetEmail,
   updateProfile,
   UserCredential,
-  User,
   GoogleAuthProvider,
-  signInWithPopup
+  signInWithPopup,
 } from 'firebase/auth';
 import { auth } from './config';
 
@@ -24,144 +23,149 @@ export interface UserData {
   photoURL?: string;
 }
 
+interface FirebaseAuthError {
+  code?: string;
+  message?: string;
+}
+
 // Simple in-memory store for user roles (bypass Firestore)
 const userRoles: Record<string, UserData> = {};
 
-// Get admin email from env
-const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'admin@munyirilegacy.com';
+// Admin emails from env
+const ADMIN_EMAILS = (process.env.NEXT_PUBLIC_ADMIN_EMAILS || 'admin@munyirilegacy.com')
+  .split(',')
+  .map((e) => e.trim());
 
-// Google Sign In - Simplified (bypass Firestore)
+const isAdminEmail = (email: string): boolean => ADMIN_EMAILS.includes(email);
+
+// Google Sign In
 export const signInWithGoogle = async (): Promise<UserCredential> => {
   try {
     console.log('Starting Google sign-in...');
-    
+
     const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({
-      prompt: 'select_account'
-    });
-    
+    provider.setCustomParameters({ prompt: 'select_account' });
+
     const userCredential = await signInWithPopup(auth, provider);
     const user = userCredential.user;
-    
+
     console.log('Google sign-in successful for user:', user.email);
 
-    // Determine role based on email
-    const role = user.email === ADMIN_EMAIL ? 'admin' : 'driver';
-    
-    // Store in memory (bypass Firestore)
+    const role = user.email && isAdminEmail(user.email) ? 'admin' : 'driver';
+
     userRoles[user.uid] = {
       uid: user.uid,
       email: user.email || '',
       displayName: user.displayName || user.email?.split('@')[0] || 'User',
-      role: role,
+      role,
       phone: user.phoneNumber || '',
       createdAt: new Date(),
       updatedAt: new Date(),
-      status: 'active', // Always active for now
-      photoURL: user.photoURL || ''
+      status: 'active',
+      photoURL: user.photoURL || '',
     };
 
     return userCredential;
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Google sign-in error:', error);
-    
-    if (error.code === 'auth/popup-closed-by-user') {
+    const err = error as FirebaseAuthError;
+
+    if (err.code === 'auth/popup-closed-by-user') {
       throw new Error('Sign-in cancelled. Please try again.');
     }
-    throw new Error(error.message || 'Failed to sign in with Google');
+    throw new Error(err.message || 'Failed to sign in with Google');
   }
 };
 
-// Sign up new user - Simplified
+// Sign up new user
+// NOTE: signature now matches the signup page:
+// signUp(email, password, fullName, role, phone)
 export const signUp = async (
   email: string,
   password: string,
   displayName: string,
+  role?: 'admin' | 'manager' | 'driver' | string,
   phone?: string
 ): Promise<UserCredential> => {
   try {
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-    
-    // Update profile with display name
-    await updateProfile(userCredential.user, {
-      displayName: displayName
-    });
 
-    // Determine role based on email
-    const role = email === ADMIN_EMAIL ? 'admin' : 'driver';
+    await updateProfile(userCredential.user, { displayName });
 
-    // Store in memory (bypass Firestore)
+    // Trust the role passed in, but fall back to admin-email check
+    const finalRole =
+      role === 'admin' || isAdminEmail(email) ? 'admin' : role === 'manager' ? 'manager' : 'driver';
+
     userRoles[userCredential.user.uid] = {
       uid: userCredential.user.uid,
       email,
       displayName,
-      role: role,
+      role: finalRole,
       phone,
       createdAt: new Date(),
       updatedAt: new Date(),
-      status: 'active', // Always active for now
-      photoURL: userCredential.user.photoURL || ''
+      status: 'active',
+      photoURL: userCredential.user.photoURL || '',
     };
 
     return userCredential;
-  } catch (error: any) {
-    throw new Error(error.message);
+  } catch (error: unknown) {
+    const err = error as FirebaseAuthError;
+    throw new Error(err.message || 'Failed to create account');
   }
 };
 
-// Sign in user - Simplified (bypass Firestore checks)
+// Sign in user
 export const signIn = async (email: string, password: string): Promise<UserCredential> => {
   try {
     const userCredential = await signInWithEmailAndPassword(auth, email, password);
     console.log('Sign in successful for:', email);
-    
-    // Store user in memory after sign in
+
     const user = userCredential.user;
-    const role = email === ADMIN_EMAIL ? 'admin' : 'driver';
-    
+    const role = isAdminEmail(email) ? 'admin' : 'driver';
+
     if (!userRoles[user.uid]) {
       userRoles[user.uid] = {
         uid: user.uid,
         email: user.email || '',
         displayName: user.displayName || user.email?.split('@')[0] || 'User',
-        role: role,
+        role,
         phone: user.phoneNumber || '',
         createdAt: new Date(),
         updatedAt: new Date(),
         status: 'active',
-        photoURL: user.photoURL || ''
+        photoURL: user.photoURL || '',
       };
     }
-    
+
     return userCredential;
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Sign in error:', error);
-    
-    if (error.code === 'auth/user-not-found') {
+    const err = error as FirebaseAuthError;
+
+    if (err.code === 'auth/user-not-found') {
       throw new Error('No account found with this email address.');
-    } else if (error.code === 'auth/wrong-password') {
+    } else if (err.code === 'auth/wrong-password') {
       throw new Error('Incorrect password. Please try again.');
-    } else if (error.code === 'auth/invalid-email') {
+    } else if (err.code === 'auth/invalid-email') {
       throw new Error('Invalid email address format.');
-    } else if (error.code === 'auth/too-many-requests') {
+    } else if (err.code === 'auth/too-many-requests') {
       throw new Error('Too many failed login attempts. Please try again later.');
     }
-    
-    throw new Error(error.message || 'Failed to sign in');
+
+    throw new Error(err.message || 'Failed to sign in');
   }
 };
 
 // Sign out user
 export const logOut = async (): Promise<void> => {
   try {
-    await signOut(auth);
-    // Clear user roles for logged out user
     const user = auth.currentUser;
-    if (user) {
-      delete userRoles[user.uid];
-    }
-  } catch (error: any) {
-    throw new Error(error.message);
+    await signOut(auth);
+    if (user) delete userRoles[user.uid];
+  } catch (error: unknown) {
+    const err = error as FirebaseAuthError;
+    throw new Error(err.message || 'Failed to sign out');
   }
 };
 
@@ -169,65 +173,57 @@ export const logOut = async (): Promise<void> => {
 export const resetPassword = async (email: string): Promise<void> => {
   try {
     await sendPasswordResetEmail(auth, email);
-  } catch (error: any) {
-    throw new Error(error.message);
+  } catch (error: unknown) {
+    const err = error as FirebaseAuthError;
+    throw new Error(err.message || 'Failed to send reset email');
   }
 };
 
-// Get current user data - NEW FUNCTION
+// Get current user data
 export const getCurrentUserData = async (): Promise<UserData | null> => {
   try {
     const user = auth.currentUser;
     if (!user) return null;
 
-    // Check if user data exists in memory
     let userData = userRoles[user.uid];
-    
+
     if (!userData) {
-      // If not in memory, create basic user data
-      const role = user.email === ADMIN_EMAIL ? 'admin' : 'driver';
+      const role = user.email && isAdminEmail(user.email) ? 'admin' : 'driver';
       userData = {
         uid: user.uid,
         email: user.email || '',
         displayName: user.displayName || user.email?.split('@')[0] || 'User',
-        role: role,
+        role,
         phone: user.phoneNumber || '',
         createdAt: new Date(),
         updatedAt: new Date(),
         status: 'active',
-        photoURL: user.photoURL || ''
+        photoURL: user.photoURL || '',
       };
-      
-      // Store in memory
       userRoles[user.uid] = userData;
     }
-    
+
     return userData;
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error getting current user data:', error);
     return null;
   }
 };
 
-// Get user role (from memory)
+// Get user role
 export const getUserRole = async (uid: string): Promise<string | null> => {
   try {
-    // Check memory first
-    if (userRoles[uid]) {
-      return userRoles[uid].role;
-    }
-    
-    // If not in memory, determine by current user
+    if (userRoles[uid]) return userRoles[uid].role;
+
     const user = auth.currentUser;
     if (user && user.uid === uid) {
-      const role = user.email === ADMIN_EMAIL ? 'admin' : 'driver';
-      return role;
+      return user.email && isAdminEmail(user.email) ? 'admin' : 'driver';
     }
-    
-    return 'driver'; // Default to driver
-  } catch (error) {
+
+    return 'driver';
+  } catch (error: unknown) {
     console.error('Error getting user role:', error);
-    return 'driver'; // Default to driver on error
+    return 'driver';
   }
 };
 
@@ -240,32 +236,28 @@ export const isAdmin = async (uid: string): Promise<boolean> => {
 // Get user data by UID
 export const getUserData = async (uid: string): Promise<UserData | null> => {
   try {
-    // Check memory first
-    if (userRoles[uid]) {
-      return userRoles[uid];
-    }
-    
-    // If not in memory and it's the current user, create it
+    if (userRoles[uid]) return userRoles[uid];
+
     const currentUser = auth.currentUser;
     if (currentUser && currentUser.uid === uid) {
-      const role = currentUser.email === ADMIN_EMAIL ? 'admin' : 'driver';
+      const role = currentUser.email && isAdminEmail(currentUser.email) ? 'admin' : 'driver';
       const userData: UserData = {
         uid: currentUser.uid,
         email: currentUser.email || '',
         displayName: currentUser.displayName || currentUser.email?.split('@')[0] || 'User',
-        role: role,
+        role,
         phone: currentUser.phoneNumber || '',
         createdAt: new Date(),
         updatedAt: new Date(),
         status: 'active',
-        photoURL: currentUser.photoURL || ''
+        photoURL: currentUser.photoURL || '',
       };
       userRoles[uid] = userData;
       return userData;
     }
-    
+
     return null;
-  } catch (error) {
+  } catch (error: unknown) {
     console.error('Error getting user data:', error);
     return null;
   }

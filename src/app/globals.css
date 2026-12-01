@@ -24,3 +24,34 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+/* ============================================================
+   Admin design tokens — enterprise theme
+   ============================================================ */
+:root {
+  --admin-bg:          #f8fafc;
+  --admin-surface:     #ffffff;
+  --admin-border:      #e2e8f0;
+  --admin-sidebar:     #0f172a;
+  --admin-sidebar-hover: #1e293b;
+  --admin-sidebar-active: #1d4ed8;
+  --admin-text:        #0f172a;
+  --admin-text-muted:  #64748b;
+  --admin-accent:      #2563eb;
+  --admin-accent-hover:#1d4ed8;
+  --admin-success:     #059669;
+  --admin-warning:     #d97706;
+  --admin-danger:      #dc2626;
+}
+
+.admin-shell { background: var(--admin-bg); color: var(--admin-text); }
+.admin-card {
+  background: var(--admin-surface);
+  border: 1px solid var(--admin-border);
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.admin-card:hover { box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06); }
+
+.admin-sidebar { background: var(--admin-sidebar); color: #cbd5e1; }
+.admin-sidebar a:hover { background: var(--admin-sidebar-hover); color: #fff; }
+.admin-sidebar a.active { background: var(--admin-sidebar-active); color: #fff; }

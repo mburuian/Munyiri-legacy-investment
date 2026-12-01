@@ -1,459 +1,186 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '../../../../lib/prisma';
-import { verifyDriverAuth } from '../../../../lib/firebase/admin';
+// src/app/api/driver/trips/route.ts
+import { NextResponse } from 'next/server';
+import { resolveDriver } from '../../../../lib/driver/auth';
+import { supabaseAdmin } from '../../../../lib/supabase/server';
 
-export async function POST(request: NextRequest) {
-  try {
-    console.log('='.repeat(50));
-    console.log('🚀 Driver Trip API Called');
-    console.log('='.repeat(50));
-    
-    // Verify Firebase authentication
-    console.log('\n📝 Verifying Firebase driver authentication...');
-    const auth = await verifyDriverAuth(request);
-    
-    if (!auth.authenticated) {
-      console.log('❌ Authentication failed:', auth.error);
-      return NextResponse.json(
-        { error: auth.error },
-        { status: auth.status }
-      );
-    }
+export const runtime = 'nodejs';
 
-    console.log('\n✅ Firebase authentication successful');
-    console.log('Firebase user:', {
-      uid: auth.user?.uid,
-      email: auth.user?.email
-    });
-
-    const firebaseEmail = auth.user?.email;
-    const firebaseUid = auth.user?.uid;
-
-    if (!firebaseEmail) {
-      console.log('❌ No email in Firebase user');
-      return NextResponse.json(
-        { error: 'Invalid user data' },
-        { status: 400 }
-      );
-    }
-
-    // Find the user and their driver profile with assigned vehicle
-    console.log('\n🔍 Looking up driver in database...');
-    
-    const dbUser = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { id: firebaseUid },
-          { email: firebaseEmail }
-        ]
-      },
-      include: {
-        driver: {
-          include: {
-            assignedVehicle: true
-          }
-        }
-      }
-    });
-
-    if (!dbUser) {
-      console.log('❌ User not found in database');
-      return NextResponse.json(
-        { error: 'User not found' },
-        { status: 404 }
-      );
-    }
-
-    if (!dbUser.driver) {
-      console.log('❌ User has no driver profile');
-      return NextResponse.json(
-        { error: 'Driver profile not found' },
-        { status: 404 }
-      );
-    }
-
-    if (!dbUser.driver.assignedVehicle) {
-      console.log('❌ Driver has no assigned vehicle');
-      return NextResponse.json(
-        { error: 'No vehicle assigned. Please contact admin.' },
-        { status: 400 }
-      );
-    }
-
-    const driver = dbUser.driver;
-    const vehicle = dbUser.driver.assignedVehicle;
-    
-    console.log('✅ Driver found:', driver.id);
-    console.log('✅ Vehicle found:', vehicle.id);
-
-    // Parse request body
-    const body = await request.json();
-    console.log('📦 Request body:', body);
-    
-    const {
-      startLocation,
-      endLocation,
-      distance,
-      fare,
-      notes,
-      startTime,
-      endTime
-    } = body;
-
-    // Validate required fields (now only location and distance are required)
-    if (!startLocation || !endLocation || !distance) {
-      return NextResponse.json(
-        { error: 'Missing required fields: startLocation, endLocation, and distance are required' },
-        { status: 400 }
-      );
-    }
-
-    // Parse distance
-    const distanceNum = parseFloat(distance);
-    if (isNaN(distanceNum) || distanceNum <= 0) {
-      return NextResponse.json(
-        { error: 'Invalid distance' },
-        { status: 400 }
-      );
-    }
-
-    // Parse fare if provided
-    const fareNum = fare ? parseFloat(fare) : null;
-
-    // Set default times if not provided
-    const now = new Date();
-    const startDateTime = startTime ? new Date(startTime) : now;
-    const endDateTime = endTime ? new Date(endTime) : now;
-
-    // Get current odometer reading from last trip
-    const lastTrip = await prisma.trip.findFirst({
-      where: { vehicleId: vehicle.id },
-      orderBy: { endTime: 'desc' },
-      select: { endOdometer: true }
-    });
-
-    const startOdometer = lastTrip?.endOdometer || 0;
-    const endOdometer = startOdometer + Math.round(distanceNum);
-
-    // Create the trip
-    console.log('\n💾 Creating trip record...');
-    
-    const trip = await prisma.trip.create({
-      data: {
-        vehicleId: vehicle.id,
-        driverId: driver.id,
-        startTime: startDateTime,
-        endTime: endDateTime,
-        startLocation,
-        endLocation,
-        distanceKm: distanceNum,
-        startOdometer,
-        endOdometer,
-        fare: fareNum,
-        notes: notes || '',
-        status: 'COMPLETED'
-      },
-      include: {
-        vehicle: {
-          select: {
-            plateNumber: true,
-            model: true
-          }
-        },
-        driver: {
-          select: {
-            licenseNumber: true,
-            user: {
-              select: {
-                name: true
-              }
-            }
-          }
-        }
-      }
-    });
-
-    console.log('✅ Trip created:', trip.id);
-
-    // Create income log for the trip fare
-    if (fareNum && fareNum > 0) {
-      await prisma.incomeLog.create({
-        data: {
-          vehicleId: vehicle.id,
-          driverId: driver.id,
-          amount: fareNum,
-          type: 'TRIP_FARE',
-          description: `Trip fare: ${startLocation} to ${endLocation}`,
-          date: new Date(),
-          tripStart: startDateTime,
-          tripEnd: endDateTime,
-          distanceKm: distanceNum,
-          startOdometer,
-          endOdometer
-        }
-      });
-      console.log('💰 Income log created');
-    }
-
-    // Check for maintenance alerts based on odometer
-    const upcomingMaintenance = await prisma.maintenance.findFirst({
-      where: {
-        vehicleId: vehicle.id,
-        status: 'PENDING',
-        nextDueKm: {
-          not: null,
-          lte: endOdometer + 500 // Alert when within 500km of service
-        }
-      }
-    });
-
-    if (upcomingMaintenance) {
-      // Create alert for upcoming maintenance
-      await prisma.alert.create({
-        data: {
-          vehicleId: vehicle.id,
-          driverId: driver.id,
-          type: 'MAINTENANCE',
-          severity: 'MEDIUM',
-          title: 'Service Due Soon',
-          description: `Vehicle due for ${upcomingMaintenance.type.replace(/_/g, ' ').toLowerCase()} in ${(upcomingMaintenance.nextDueKm || 0) - endOdometer}km`,
-          dueDate: upcomingMaintenance.nextDueDate
-        }
-      });
-      console.log('⚠️ Maintenance alert created');
-    }
-
-    // Update performance metrics
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    await prisma.performanceMetrics.upsert({
-      where: {
-        driverId_date: {
-          driverId: driver.id,
-          date: today
-        }
-      },
-      update: {
-        tripsCount: { increment: 1 },
-        totalIncome: { increment: fareNum || 0 },
-        netProfit: { increment: fareNum || 0 }
-      },
-      create: {
-        driverId: driver.id,
-        date: today,
-        tripsCount: 1,
-        totalIncome: fareNum || 0,
-        totalExpenses: 0,
-        netProfit: fareNum || 0
-      }
-    });
-
-    const response = {
-      success: true,
-      message: 'Trip logged successfully',
-      trip: {
-        id: trip.id,
-        startLocation: trip.startLocation,
-        endLocation: trip.endLocation,
-        startTime: trip.startTime.toISOString(),
-        endTime: trip.endTime?.toISOString(),
-        distance: trip.distanceKm,
-        fare: trip.fare,
-        startOdometer: trip.startOdometer,
-        endOdometer: trip.endOdometer,
-        vehicle: trip.vehicle ? `${trip.vehicle.plateNumber} - ${trip.vehicle.model}` : 'Unknown',
-        driver: trip.driver?.user?.name || 'Unknown'
-      },
-      stats: {
-        totalDistance: endOdometer,
-        tripDistance: distanceNum,
-        earnings: fareNum || 0
-      }
-    };
-
-    console.log('✅ Response prepared');
-    console.log('='.repeat(50));
-
-    return NextResponse.json(response, { status: 201 });
-
-  } catch (error: any) {
-    console.error('❌ Error creating trip:', error);
-    console.error('Error stack:', error.stack);
-    return NextResponse.json(
-      { error: error.message || 'Failed to create trip' },
-      { status: 500 }
-    );
+/* -------- GET: list own trips (paginated, filtered) -------- */
+export async function GET(request: Request) {
+  const result = await resolveDriver(request);
+  if (!result.authenticated || !result.driver) {
+    return NextResponse.json({ error: result.error }, { status: result.status ?? 401 });
   }
+  if (!supabaseAdmin) return NextResponse.json({ error: 'Supabase not configured' }, { status: 500 });
+
+  const url = new URL(request.url);
+  const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
+  const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get('limit') || '20', 10)));
+  const offset = (page - 1) * limit;
+  const status = url.searchParams.get('status') || 'all';
+  const from = url.searchParams.get('from'); // ISO date
+  const to = url.searchParams.get('to');     // ISO date
+
+  let q = supabaseAdmin
+    .from('trips')
+    .select(`
+      id, trip_reference, trip_date, departure_location, destination,
+      departure_time, arrival_time, start_odometer, end_odometer,
+      distance_km, status, review_status, trip_purpose,
+      origin_address, destination_address, planned_distance_km,
+      created_at, started_at, completed_at,
+      vehicles(registration_number, make, model)
+    `, { count: 'exact' })
+    .eq('driver_id', result.driver.driverId)
+    .is('deleted_at', null)
+    .order('trip_date', { ascending: false })
+    .range(offset, offset + limit - 1);
+
+  if (status !== 'all') q = q.eq('status', status);
+  if (from) q = q.gte('trip_date', from);
+  if (to) q = q.lte('trip_date', to);
+
+  const { data, count, error } = await q;
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  return NextResponse.json({
+    trips: data ?? [],
+    total: count ?? 0,
+    page,
+    limit,
+  });
 }
 
-// GET endpoint to fetch trips (unchanged)
-export async function GET(request: NextRequest) {
-  // ... keep your existing GET function exactly as is ...
-  try {
-    console.log('='.repeat(50));
-    console.log('🚀 Driver Trips GET API Called');
-    console.log('='.repeat(50));
-    
-    // Verify Firebase authentication
-    console.log('\n📝 Verifying Firebase driver authentication...');
-    const auth = await verifyDriverAuth(request);
-    
-    if (!auth.authenticated) {
-      console.log('❌ Authentication failed:', auth.error);
-      return NextResponse.json(
-        { error: auth.error },
-        { status: auth.status }
-      );
-    }
+/* -------- POST: create trip -------- */
+interface TripBody {
+  departure_location: string;
+  destination: string;
+  origin_latitude?: number;
+  origin_longitude?: number;
+  destination_latitude?: number;
+  destination_longitude?: number;
+  planned_distance_km?: number;
+  planned_duration_minutes?: number;
+  start_odometer: number;
+  end_odometer: number;
+  purpose?: string;
+  trip_purpose?: string;
+  revenue_amount?: number;
+  notes?: string;
+}
 
-    console.log('\n✅ Firebase authentication successful');
-    console.log('Firebase user:', {
-      uid: auth.user?.uid,
-      email: auth.user?.email
-    });
+export async function POST(request: Request) {
+  const result = await resolveDriver(request);
+  if (!result.authenticated || !result.driver) {
+    return NextResponse.json({ error: result.error }, { status: result.status ?? 401 });
+  }
+  if (!supabaseAdmin) return NextResponse.json({ error: 'Supabase not configured' }, { status: 500 });
 
-    const firebaseEmail = auth.user?.email;
-    const firebaseUid = auth.user?.uid;
+  const body = (await request.json()) as TripBody;
+  const driverId = result.driver.driverId;
 
-    if (!firebaseEmail) {
-      console.log('❌ No email in Firebase user');
-      return NextResponse.json(
-        { error: 'Invalid user data' },
-        { status: 400 }
-      );
-    }
+  // ---- Validation ----
+  if (!body.departure_location?.trim()) return NextResponse.json({ error: 'Departure required' }, { status: 400 });
+  if (!body.destination?.trim()) return NextResponse.json({ error: 'Destination required' }, { status: 400 });
+  if (!Number.isInteger(body.start_odometer)) return NextResponse.json({ error: 'Invalid start odometer' }, { status: 400 });
+  if (!Number.isInteger(body.end_odometer)) return NextResponse.json({ error: 'Invalid end odometer' }, { status: 400 });
+  if (body.end_odometer < body.start_odometer) {
+    return NextResponse.json({ error: 'End odometer must be ≥ start odometer' }, { status: 400 });
+  }
 
-    // Find the driver
-    const dbUser = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { id: firebaseUid },
-          { email: firebaseEmail }
-        ]
-      },
-      include: {
-        driver: true
-      }
-    });
+  // ---- Active session required ----
+  const { data: session } = await supabaseAdmin
+    .from('driver_work_sessions')
+    .select('id, vehicle_id, starting_odometer')
+    .eq('driver_id', driverId)
+    .eq('status', 'open')
+    .maybeSingle();
 
-    if (!dbUser?.driver) {
-      return NextResponse.json(
-        { error: 'Driver not found' },
-        { status: 404 }
-      );
-    }
+  if (!session) {
+    return NextResponse.json({ error: 'Start a work session before recording trips' }, { status: 403 });
+  }
 
-    // Get query parameters
-    const { searchParams } = new URL(request.url);
-    const limit = parseInt(searchParams.get('limit') || '10');
-    const startDate = searchParams.get('startDate');
-    const endDate = searchParams.get('endDate');
-    const status = searchParams.get('status');
+  // ---- Odometer integrity check ----
+  const { data: lastSession } = await supabaseAdmin
+    .from('driver_work_sessions')
+    .select('ending_odometer')
+    .eq('driver_id', driverId)
+    .eq('status', 'closed')
+    .order('end_time', { ascending: false })
+    .limit(1)
+    .maybeSingle();
 
-    // Build where clause
-    const where: any = {
-      driverId: dbUser.driver.id
-    };
-
-    if (status) {
-      where.status = status.toUpperCase();
-    }
-
-    if (startDate || endDate) {
-      where.startTime = {};
-      if (startDate) {
-        where.startTime.gte = new Date(startDate);
-      }
-      if (endDate) {
-        where.startTime.lte = new Date(endDate);
-      }
-    }
-
-    // Fetch trips
-    const trips = await prisma.trip.findMany({
-      where,
-      orderBy: { startTime: 'desc' },
-      take: limit,
-      include: {
-        vehicle: {
-          select: {
-            plateNumber: true,
-            model: true
-          }
-        }
-      }
-    });
-
-    // Get summary statistics
-    const summary = await prisma.trip.aggregate({
-      where: {
-        driverId: dbUser.driver.id
-      },
-      _sum: {
-        distanceKm: true,
-        fare: true
-      },
-      _count: true,
-      _avg: {
-        distanceKm: true,
-        fare: true
-      }
-    });
-
-    // Get today's trips
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    
-    const todayTrips = await prisma.trip.count({
-      where: {
-        driverId: dbUser.driver.id,
-        startTime: {
-          gte: today
-        }
-      }
-    });
-
-    const response = {
-      trips: trips.map(trip => ({
-        id: trip.id,
-        date: trip.startTime.toLocaleDateString('en-US', {
-          month: 'short',
-          day: 'numeric',
-          year: 'numeric'
-        }),
-        startTime: trip.startTime.toLocaleTimeString('en-US', {
-          hour: '2-digit',
-          minute: '2-digit'
-        }),
-        endTime: trip.endTime ? new Date(trip.endTime).toLocaleTimeString('en-US', {
-          hour: '2-digit',
-          minute: '2-digit'
-        }) : null,
-        from: trip.startLocation,
-        to: trip.endLocation,
-        distance: trip.distanceKm,
-        earnings: trip.fare,
-        status: trip.status.toLowerCase(),
-        vehicle: trip.vehicle ? `${trip.vehicle.plateNumber} - ${trip.vehicle.model}` : 'Unknown'
-      })),
-      summary: {
-        totalTrips: summary._count,
-        totalDistance: summary._sum.distanceKm || 0,
-        totalEarnings: summary._sum.fare || 0,
-        averageDistance: summary._avg.distanceKm || 0,
-        averageFare: summary._avg.fare || 0,
-        todayTrips
-      }
-    };
-
-    return NextResponse.json(response);
-
-  } catch (error: any) {
-    console.error('❌ Error fetching trips:', error);
+  const minOdo = lastSession?.ending_odometer ?? session.starting_odometer ?? 0;
+  if (body.start_odometer < minOdo) {
     return NextResponse.json(
-      { error: error.message || 'Failed to fetch trips' },
-      { status: 500 }
+      { error: `Start odometer cannot be below last recorded (${minOdo} km)` },
+      { status: 400 }
     );
   }
+
+  // ---- Create trip ----
+  const now = new Date().toISOString();
+  const { data: trip, error: tripErr } = await supabaseAdmin
+    .from('trips')
+    .insert({
+      driver_id: driverId,
+      vehicle_id: session.vehicle_id,
+      work_session_id: session.id,
+      trip_date: now.split('T')[0],
+      departure_location: body.departure_location.trim(),
+      destination: body.destination.trim(),
+      origin_address: body.departure_location.trim(),
+      destination_address: body.destination.trim(),
+      origin_latitude: body.origin_latitude ?? null,
+      origin_longitude: body.origin_longitude ?? null,
+      destination_latitude: body.destination_latitude ?? null,
+      destination_longitude: body.destination_longitude ?? null,
+      planned_distance_km: body.planned_distance_km ?? null,
+      planned_duration_minutes: body.planned_duration_minutes ?? null,
+      departure_time: now,
+      arrival_time: now,
+      start_odometer: body.start_odometer,
+      end_odometer: body.end_odometer,
+      purpose: body.purpose ?? null,
+      trip_purpose: body.trip_purpose ?? 'business',
+      notes: body.notes ?? null,
+      status: 'completed',
+review_status: 'not_required',
+      started_at: now,
+      completed_at: now,
+    })
+    .select()
+    .single();
+
+  if (tripErr) {
+    console.error('[driver/trips] insert error:', tripErr);
+    return NextResponse.json({ error: tripErr.message }, { status: 500 });
+  }
+
+  // ---- Create revenue ----
+  if (body.revenue_amount && body.revenue_amount > 0) {
+    await supabaseAdmin.from('revenue_records').insert({
+      trip_id: trip.id,
+      driver_id: driverId,
+      vehicle_id: session.vehicle_id,
+      revenue_date: now.split('T')[0],
+      amount: body.revenue_amount,
+      source: 'fare',
+      payment_method: 'cash',
+      payment_status: 'pending',
+      recorded_by: result.driver.uid,
+      description: `${body.departure_location} → ${body.destination}`,
+    });
+  }
+
+  // ---- Log odometer ----
+  await supabaseAdmin.from('odometer_readings').insert({
+    vehicle_id: session.vehicle_id,
+    reading: body.end_odometer,
+    recorded_by: result.driver.uid,
+    source: 'trip',
+    reference_id: trip.id,
+  });
+
+  return NextResponse.json({ trip }, { status: 201 });
 }
