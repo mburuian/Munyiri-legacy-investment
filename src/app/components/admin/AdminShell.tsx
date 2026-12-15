@@ -29,31 +29,20 @@ const NAV: NavGroup[] = [
     label: "Financial",
     items: [
       { label: "Revenue",         href: "/admin/revenue",       icon: DollarSign },
-      { label: "Driver Earnings", href: "/admin/earnings",     icon: Wallet },
+      
       { label: "Expenses",        href: "/admin/expenses",     icon: Receipt },
      
     ],
   },
-  {
-    label: "Fleet",
-    items: [
-      { label: "Maintenance", href: "/admin/maintenance", icon: Wrench },
-      
-    ],
-  },
+ 
   {
     label: "Management",
     items: [
       { label: "Reports",        href: "/admin/reports",        icon: BarChart3 },
-      { label: "Notifications",  href: "/admin/notifications",  icon: Bell },
+      
     ],
   },
-  {
-    label: "System",
-    items: [
-      { label: "My Profile", href: "/dashboards/admin/profile",    icon: UserCircle },
-    ],
-  },
+ 
 ];
 
 interface AdminShellProps {

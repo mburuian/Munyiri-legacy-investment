@@ -1,473 +1,249 @@
-// app/api/admin/reports/route.ts
-import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '../../../../lib/prisma';
-import { verifyAuth } from '../../../../lib/firebase/admin';
+// src/app/api/admin/reports/route.ts
+import { NextResponse } from 'next/server';
+import { verifyAuthFromCookie } from '../../../../lib/firebase/admin';
+import { supabaseAdmin } from '../../../../lib/supabase/server';
 
-export async function GET(request: NextRequest) {
-  try {
-    const auth = await verifyAuth(request);
-    if (!auth.authenticated) {
-      return NextResponse.json(
-        { error: auth.error || 'Unauthorized' },
-        { status: 401 }
-      );
-    }
+export const runtime = 'nodejs';
 
-    const { searchParams } = new URL(request.url);
-    const startDateParam = searchParams.get('startDate');
-    const endDateParam = searchParams.get('endDate');
-    const vehicleId = searchParams.get('vehicleId');
-    const driverId = searchParams.get('driverId');
-    const type = searchParams.get('type') || 'full';
+type RangeKey = 'today' | 'week' | 'month' | 'last_month' | 'quarter' | 'year' | 'custom';
 
-    // Parse dates
-    const startDate = startDateParam ? new Date(startDateParam) : null;
-    const endDate = endDateParam ? new Date(endDateParam) : null;
+function getRange(key: RangeKey, from?: string | null, to?: string | null): { from: string; to: string } {
+  const today = new Date();
+  const toISO = (d: Date) => d.toISOString().split('T')[0];
 
-    // Date filters for queries
-    const dateFilter: any = {};
-    if (startDate) {
-      dateFilter.gte = startDate;
-    }
-    if (endDate) {
-      dateFilter.lte = endDate;
-    }
-
-    // Build where conditions with proper null handling
-    const incomeWhere: any = {};
-    if (Object.keys(dateFilter).length) {
-      incomeWhere.date = dateFilter;
-    }
-    if (vehicleId && vehicleId !== 'all') {
-      incomeWhere.vehicleId = vehicleId;
-    }
-    if (driverId && driverId !== 'all') {
-      incomeWhere.driverId = driverId;
-    }
-
-    const expenseWhere: any = {};
-    if (Object.keys(dateFilter).length) {
-      expenseWhere.date = dateFilter;
-    }
-    if (vehicleId && vehicleId !== 'all') {
-      expenseWhere.vehicleId = vehicleId;
-    }
-    if (driverId && driverId !== 'all') {
-      expenseWhere.driverId = driverId;
-    }
-
-    const tripWhere: any = {
-      status: 'COMPLETED'
-    };
-    if (Object.keys(dateFilter).length) {
-      tripWhere.startTime = dateFilter;
-    }
-    if (vehicleId && vehicleId !== 'all') {
-      tripWhere.vehicleId = vehicleId;
-    }
-    if (driverId && driverId !== 'all') {
-      tripWhere.driverId = driverId;
-    }
-
-    const vehicleWhere: any = {};
-    if (vehicleId && vehicleId !== 'all') {
-      vehicleWhere.id = vehicleId;
-    }
-
-    const driverWhere: any = {};
-    if (driverId && driverId !== 'all') {
-      driverWhere.id = driverId;
-    }
-
-    const maintenanceWhere: any = {};
-    if (Object.keys(dateFilter).length) {
-      maintenanceWhere.date = dateFilter;
-    }
-    if (vehicleId && vehicleId !== 'all') {
-      maintenanceWhere.vehicleId = vehicleId;
-    }
-
-    // Fetch all required data based on report type
-    const [
-      incomeLogs,
-      expenses,
-      trips,
-      vehicles,
-      drivers,
-      maintenanceRecords
-    ] = await Promise.all([
-      // Income logs
-      prisma.incomeLog.findMany({
-        where: incomeWhere,
-        include: {
-          vehicle: true,
-          driver: {
-            include: {
-              user: true
-            }
-          }
-        },
-        orderBy: { date: 'desc' }
-      }),
-      // Expenses
-      prisma.expense.findMany({
-        where: expenseWhere,
-        include: {
-          vehicle: true,
-          driver: {
-            include: {
-              user: true
-            }
-          }
-        },
-        orderBy: { date: 'desc' }
-      }),
-      // Trips
-      prisma.trip.findMany({
-        where: tripWhere,
-        include: {
-          vehicle: true,
-          driver: {
-            include: {
-              user: true
-            }
-          }
-        }
-      }),
-      // Vehicles
-      prisma.vehicle.findMany({
-        where: vehicleWhere,
-        include: {
-          driver: {
-            include: {
-              user: true
-            }
-          },
-          images: {
-            where: { isPrimary: true },
-            take: 1
-          }
-        }
-      }),
-      // Drivers
-      prisma.driver.findMany({
-        where: driverWhere,
-        include: {
-          user: true,
-          assignedVehicle: true
-        }
-      }),
-      // Maintenance records
-      prisma.maintenance.findMany({
-        where: maintenanceWhere,
-        include: {
-          vehicle: true
-        }
-      })
-    ]);
-
-    // Calculate summary statistics
-    const totalIncome = incomeLogs.reduce((sum, log) => sum + log.amount, 0);
-    const totalExpenses = expenses.reduce((sum, exp) => sum + exp.amount, 0);
-    const netProfit = totalIncome - totalExpenses;
-    const profitMargin = totalIncome > 0 ? (netProfit / totalIncome) * 100 : 0;
-    const totalTrips = trips.length;
-    const totalDistance = trips.reduce((sum, trip) => sum + (trip.distanceKm || 0), 0);
-    const averageFarePerTrip = totalTrips > 0 ? totalIncome / totalTrips : 0;
-    const averageIncomePerKm = totalDistance > 0 ? totalIncome / totalDistance : 0;
-    const activeVehicles = vehicles.filter(v => v.status === 'ACTIVE').length;
-    const activeDrivers = drivers.filter(d => d.status === 'ACTIVE').length;
-    const completionRate = trips.length > 0 ? 100 : 0; // This would need more logic based on started vs completed trips
-
-    // Income by vehicle
-    const incomeByVehicle = vehicles.map(vehicle => {
-      const vehicleIncome = incomeLogs
-        .filter(log => log.vehicleId === vehicle.id)
-        .reduce((sum, log) => sum + log.amount, 0);
-      const vehicleTrips = trips.filter(t => t.vehicleId === vehicle.id).length;
-      const vehicleDistance = trips
-        .filter(t => t.vehicleId === vehicle.id)
-        .reduce((sum, t) => sum + (t.distanceKm || 0), 0);
-      
-      return {
-        vehicleId: vehicle.id,
-        plateNumber: vehicle.plateNumber,
-        model: vehicle.model,
-        totalIncome: vehicleIncome,
-        totalTrips: vehicleTrips,
-        totalDistance: vehicleDistance,
-        avgPerTrip: vehicleTrips > 0 ? vehicleIncome / vehicleTrips : 0,
-        avgPerKm: vehicleDistance > 0 ? vehicleIncome / vehicleDistance : 0,
-        contribution: totalIncome > 0 ? (vehicleIncome / totalIncome) * 100 : 0
-      };
-    }).sort((a, b) => b.totalIncome - a.totalIncome);
-
-    // Expenses by vehicle
-    const expensesByVehicle = vehicles.map(vehicle => {
-      const vehicleExpenses = expenses
-        .filter(exp => exp.vehicleId === vehicle.id)
-        .reduce((sum, exp) => sum + exp.amount, 0);
-      
-      const expenseCategories = expenses
-        .filter(exp => exp.vehicleId === vehicle.id)
-        .reduce((acc, exp) => {
-          const existing = acc.find(c => c.category === exp.category);
-          if (existing) {
-            existing.amount += exp.amount;
-            existing.count++;
-          } else {
-            acc.push({
-              category: exp.category,
-              amount: exp.amount,
-              count: 1
-            });
-          }
-          return acc;
-        }, [] as Array<{ category: string; amount: number; count: number }>);
-      
-      return {
-        vehicleId: vehicle.id,
-        plateNumber: vehicle.plateNumber,
-        model: vehicle.model,
-        totalExpenses: vehicleExpenses,
-        expenseCount: vehicleExpenses > 0 ? expenses.filter(e => e.vehicleId === vehicle.id).length : 0,
-        categories: expenseCategories
-      };
-    }).sort((a, b) => b.totalExpenses - a.totalExpenses);
-
-    // Income by driver
-    const incomeByDriver = drivers.map(driver => {
-      const driverIncome = incomeLogs
-        .filter(log => log.driverId === driver.id)
-        .reduce((sum, log) => sum + log.amount, 0);
-      const driverTrips = trips.filter(t => t.driverId === driver.id).length;
-      const driverDistance = trips
-        .filter(t => t.driverId === driver.id)
-        .reduce((sum, t) => sum + (t.distanceKm || 0), 0);
-      
-      // Get average rating from performance metrics (if available)
-      let avgRating = 0;
-      // This would come from your performance metrics table
-      // For now, we'll use a placeholder or calculate from available data
-      
-      return {
-        driverId: driver.id,
-        name: driver.user.name || driver.user.email,
-        email: driver.user.email,
-        totalIncome: driverIncome,
-        totalTrips: driverTrips,
-        totalDistance: driverDistance,
-        avgRating: avgRating
-      };
-    }).sort((a, b) => b.totalIncome - a.totalIncome);
-
-    // Monthly trends
-    const monthlyTrends = [];
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    
-    for (let i = 0; i < 12; i++) {
-      const date = new Date();
-      date.setMonth(date.getMonth() - i);
-      const monthStart = new Date(date.getFullYear(), date.getMonth(), 1);
-      const monthEnd = new Date(date.getFullYear(), date.getMonth() + 1, 0);
-      
-      const monthIncome = incomeLogs
-        .filter(log => {
-          const logDate = new Date(log.date);
-          return logDate >= monthStart && logDate <= monthEnd;
-        })
-        .reduce((sum, log) => sum + log.amount, 0);
-      
-      const monthExpenses = expenses
-        .filter(exp => {
-          const expDate = new Date(exp.date);
-          return expDate >= monthStart && expDate <= monthEnd;
-        })
-        .reduce((sum, exp) => sum + exp.amount, 0);
-      
-      const monthTrips = trips
-        .filter(trip => {
-          const tripDate = new Date(trip.startTime);
-          return tripDate >= monthStart && tripDate <= monthEnd;
-        })
-        .length;
-      
-      monthlyTrends.push({
-        month: `${months[date.getMonth()]} ${date.getFullYear()}`,
-        income: monthIncome,
-        expenses: monthExpenses,
-        profit: monthIncome - monthExpenses,
-        trips: monthTrips
-      });
-    }
-    
-    monthlyTrends.reverse();
-
-    // Top performing vehicles
-    const topVehicles = [...incomeByVehicle]
-      .sort((a, b) => b.totalIncome - a.totalIncome)
-      .slice(0, 5)
-      .map(vehicle => ({
-        plateNumber: vehicle.plateNumber,
-        totalIncome: vehicle.totalIncome,
-        totalTrips: vehicle.totalTrips,
-        efficiency: vehicle.avgPerKm > 0 ? (vehicle.avgPerKm * 100) : 0
-      }));
-
-    // Recent transactions
-    const recentTransactions = [
-      ...incomeLogs.slice(0, 10).map(log => ({
-        id: log.id,
-        date: log.date.toISOString(),
-        type: 'income',
-        amount: log.amount,
-        vehicle: log.vehicle?.plateNumber || 'N/A',
-        driver: log.driver?.user?.name || 'N/A',
-        description: log.description || 'Income transaction'
-      })),
-      ...expenses.slice(0, 10).map(exp => ({
-        id: exp.id,
-        date: exp.date.toISOString(),
-        type: 'expense',
-        amount: exp.amount,
-        vehicle: exp.vehicle?.plateNumber || 'N/A',
-        driver: exp.driver?.user?.name || 'N/A',
-        description: exp.description
-      }))
-    ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-     .slice(0, 20);
-
-    // Build response based on report type
-    let reportData: any = {
-      summary: {
-        totalIncome,
-        totalExpenses,
-        netProfit,
-        profitMargin,
-        totalTrips,
-        totalDistance,
-        averageFarePerTrip,
-        averageIncomePerKm,
-        activeVehicles,
-        activeDrivers,
-        completionRate
-      },
-      incomeByVehicle,
-      expensesByVehicle,
-      incomeByDriver,
-      monthlyTrends,
-      topVehicles,
-      recentTransactions
-    };
-
-    // Filter based on report type
-    if (type === 'income') {
-      reportData = {
-        summary: reportData.summary,
-        incomeByVehicle,
-        incomeByDriver,
-        monthlyTrends: monthlyTrends.map(t => ({ month: t.month, income: t.income, trips: t.trips })),
-        recentTransactions: recentTransactions.filter(t => t.type === 'income')
-      };
-    } else if (type === 'expenses') {
-      reportData = {
-        summary: reportData.summary,
-        expensesByVehicle,
-        monthlyTrends: monthlyTrends.map(t => ({ month: t.month, expenses: t.expenses })),
-        recentTransactions: recentTransactions.filter(t => t.type === 'expense')
-      };
-    } else if (type === 'vehicles') {
-      reportData = {
-        summary: reportData.summary,
-        incomeByVehicle,
-        expensesByVehicle,
-        topVehicles
-      };
-    } else if (type === 'drivers') {
-      reportData = {
-        summary: reportData.summary,
-        incomeByDriver
-      };
-    }
-
-    return NextResponse.json(reportData);
-  } catch (error: any) {
-    console.error('Error generating report:', error);
-    return NextResponse.json(
-      { error: error.message || 'Failed to generate report' },
-      { status: 500 }
-    );
+  if (key === 'custom' && from && to) {
+    return { from, to };
   }
+
+  const start = new Date(today);
+  if (key === 'today') return { from: toISO(today), to: toISO(today) };
+  if (key === 'week') { start.setDate(today.getDate() - 7); return { from: toISO(start), to: toISO(today) }; }
+  if (key === 'month') { start.setDate(1); return { from: toISO(start), to: toISO(today) }; }
+  if (key === 'last_month') {
+    const lm = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const lme = new Date(today.getFullYear(), today.getMonth(), 0);
+    return { from: toISO(lm), to: toISO(lme) };
+  }
+  if (key === 'quarter') {
+    const qStart = new Date(today.getFullYear(), Math.floor(today.getMonth() / 3) * 3, 1);
+    return { from: toISO(qStart), to: toISO(today) };
+  }
+  start.setMonth(0); start.setDate(1);
+  return { from: toISO(start), to: toISO(today) };
 }
 
-// Export endpoint for downloading reports
-export async function POST(request: NextRequest) {
-  try {
-    const auth = await verifyAuth(request);
-    if (!auth.authenticated) {
-      return NextResponse.json(
-        { error: auth.error || 'Unauthorized' },
-        { status: 401 }
-      );
-    }
-
-    const { format, data, dateRange, type } = await request.json();
-
-    if (!data || !format) {
-      return NextResponse.json(
-        { error: 'Missing required fields' },
-        { status: 400 }
-      );
-    }
-
-    let content = '';
-    let filename = `report-${type}-${new Date().toISOString().split('T')[0]}`;
-    let contentType = '';
-
-    if (format === 'csv') {
-      // Generate CSV
-      const flattenData = (obj: any, prefix = ''): any => {
-        const result: any = {};
-        for (const key in obj) {
-          const value = obj[key];
-          const newKey = prefix ? `${prefix}.${key}` : key;
-          
-          if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-            Object.assign(result, flattenData(value, newKey));
-          } else if (Array.isArray(value)) {
-            result[newKey] = JSON.stringify(value);
-          } else {
-            result[newKey] = value;
-          }
-        }
-        return result;
-      };
-
-      const flatData = flattenData(data);
-      const headers = Object.keys(flatData);
-      const values = headers.map(header => flatData[header]);
-      
-      content = [headers.join(','), values.join(',')].join('\n');
-      contentType = 'text/csv';
-      filename += '.csv';
-    } else if (format === 'json') {
-      content = JSON.stringify(data, null, 2);
-      contentType = 'application/json';
-      filename += '.json';
-    }
-
-    return new NextResponse(content, {
-      status: 200,
-      headers: {
-        'Content-Type': contentType,
-        'Content-Disposition': `attachment; filename="${filename}"`
-      }
-    });
-  } catch (error: any) {
-    console.error('Error exporting report:', error);
-    return NextResponse.json(
-      { error: error.message || 'Failed to export report' },
-      { status: 500 }
-    );
+export async function GET(request: Request) {
+  const auth = await verifyAuthFromCookie(request);
+  if (!auth.authenticated || !auth.user) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status ?? 401 });
   }
+  const role = String(auth.user.role || '').toLowerCase();
+  if (role !== 'admin' && role !== 'manager') {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+  if (!supabaseAdmin) return NextResponse.json({ error: 'Supabase not configured' }, { status: 500 });
+
+  const url = new URL(request.url);
+  const rangeKey = (url.searchParams.get('range') || 'month') as RangeKey;
+  const customFrom = url.searchParams.get('from');
+  const customTo = url.searchParams.get('to');
+  const { from, to } = getRange(rangeKey, customFrom, customTo);
+
+  const [
+    revenueRes,
+    expensesRes,
+    earningsRes,
+    paymentsRes,
+    tripsRes,
+    vehiclesRes,
+    monthlyRes,
+    vehicleProfitRes,
+  ] = await Promise.all([
+    supabaseAdmin
+      .from('revenue_records')
+      .select('id, amount, revenue_date, source, payment_status, vehicle_id, driver_id, description')
+      .gte('revenue_date', from)
+      .lte('revenue_date', to)
+      .is('deleted_at', null),
+    supabaseAdmin
+      .from('expenses')
+      .select('id, amount, expense_date, status, source, category_id, vehicle_id, driver_id, description, expense_categories(name)')
+      .gte('expense_date', from)
+      .lte('expense_date', to)
+      .is('deleted_at', null),
+    supabaseAdmin
+      .from('driver_earnings')
+      .select('id, net_amount, status, created_at, driver_id')
+      .gte('created_at', from + 'T00:00:00')
+      .lte('created_at', to + 'T23:59:59'),
+    supabaseAdmin
+      .from('driver_payments')
+      .select('id, amount, payment_date, status, payment_method')
+      .gte('payment_date', from)
+      .lte('payment_date', to)
+      .eq('status', 'confirmed'),
+    supabaseAdmin
+      .from('trips')
+      .select('id, trip_date, distance_km, status, vehicle_id, driver_id')
+      .gte('trip_date', from)
+      .lte('trip_date', to)
+      .is('deleted_at', null),
+    supabaseAdmin
+      .from('vehicles')
+      .select('id, vehicle_id, registration_number, make, model, status')
+      .is('deleted_at', null),
+    supabaseAdmin.from('v_monthly_financials').select('*').order('month', { ascending: true }),
+    supabaseAdmin.from('v_vehicle_profitability').select('*'),
+  ]);
+
+  const revenue = revenueRes.data ?? [];
+  const expenses = expensesRes.data ?? [];
+  const earnings = earningsRes.data ?? [];
+  const payments = paymentsRes.data ?? [];
+  const trips = tripsRes.data ?? [];
+  const vehicles = vehiclesRes.data ?? [];
+  const monthly = monthlyRes.data ?? [];
+  const vehicleProfitability = vehicleProfitRes.data ?? [];
+
+  const confirmedRevenue = revenue
+    .filter((r) => r.payment_status === 'confirmed')
+    .reduce((s, r) => s + Number(r.amount ?? 0), 0);
+
+  const pendingRevenue = revenue
+    .filter((r) => r.payment_status === 'pending')
+    .reduce((s, r) => s + Number(r.amount ?? 0), 0);
+
+  const approvedExpenses = expenses
+    .filter((e) => e.status === 'approved' || e.status === 'paid')
+    .reduce((s, e) => s + Number(e.amount ?? 0), 0);
+
+  const pendingExpenses = expenses
+    .filter((e) => e.status === 'pending' || e.status === 'recorded')
+    .reduce((s, e) => s + Number(e.amount ?? 0), 0);
+
+  const approvedEarnings = earnings
+    .filter((e) => e.status === 'approved' || e.status === 'paid')
+    .reduce((s, e) => s + Number(e.net_amount ?? 0), 0);
+
+  const paidToDrivers = payments
+    .reduce((s, p) => s + Number(p.amount ?? 0), 0);
+
+  const grossProfit = confirmedRevenue - approvedExpenses;
+  const operatingProfit = grossProfit - approvedEarnings;
+  const netProfit = operatingProfit;
+
+  const grossMargin = confirmedRevenue > 0 ? (grossProfit / confirmedRevenue) * 100 : 0;
+  const operatingMargin = confirmedRevenue > 0 ? (operatingProfit / confirmedRevenue) * 100 : 0;
+  const netMargin = confirmedRevenue > 0 ? (netProfit / confirmedRevenue) * 100 : 0;
+
+  const revenueBySource: Record<string, number> = {};
+  revenue.filter((r) => r.payment_status === 'confirmed').forEach((r) => {
+    const src = r.source || 'other';
+    revenueBySource[src] = (revenueBySource[src] ?? 0) + Number(r.amount ?? 0);
+  });
+
+  const expensesByCategory: Record<string, number> = {};
+  expenses
+    .filter((e) => e.status === 'approved' || e.status === 'paid')
+    .forEach((e) => {
+      const cat = Array.isArray(e.expense_categories) ? e.expense_categories[0] : e.expense_categories;
+      const name = cat?.name || 'other';
+      expensesByCategory[name] = (expensesByCategory[name] ?? 0) + Number(e.amount ?? 0);
+    });
+
+  const expensesBySource: Record<string, number> = {};
+  expenses
+    .filter((e) => e.status === 'approved' || e.status === 'paid')
+    .forEach((e) => {
+      const src = e.source || 'driver';
+      expensesBySource[src] = (expensesBySource[src] ?? 0) + Number(e.amount ?? 0);
+    });
+
+  const completedTrips = trips.filter((t) => t.status === 'completed');
+  const totalDistance = completedTrips.reduce((s, t) => s + Number(t.distance_km ?? 0), 0);
+  const tripsCount = completedTrips.length;
+  const avgDistancePerTrip = tripsCount > 0 ? totalDistance / tripsCount : 0;
+
+  const revenuePerKm = totalDistance > 0 ? confirmedRevenue / totalDistance : 0;
+  const expensePerKm = totalDistance > 0 ? approvedExpenses / totalDistance : 0;
+
+  const topVehicles = [...vehicleProfitability]
+    .sort((a, b) => Number(b.net_profit) - Number(a.net_profit))
+    .slice(0, 10);
+
+  const driverRevenue: Record<string, number> = {};
+  revenue.filter((r) => r.payment_status === 'confirmed').forEach((r) => {
+    if (r.driver_id) driverRevenue[r.driver_id] = (driverRevenue[r.driver_id] ?? 0) + Number(r.amount ?? 0);
+  });
+
+  const driverEarnings: Record<string, number> = {};
+  earnings.filter((e) => e.status === 'approved' || e.status === 'paid').forEach((e) => {
+    if (e.driver_id) driverEarnings[e.driver_id] = (driverEarnings[e.driver_id] ?? 0) + Number(e.net_amount ?? 0);
+  });
+
+  const topDriverIds = Object.keys(driverRevenue)
+    .map((id) => ({
+      driver_id: id,
+      revenue: driverRevenue[id] ?? 0,
+      earnings: driverEarnings[id] ?? 0,
+    }))
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 10);
+
+  // ✅ FIX: const instead of let (never reassigned)
+  const driverNames = new Map<string, { name: string; code: string }>();
+  if (topDriverIds.length > 0) {
+    const { data: driversData } = await supabaseAdmin
+      .from('drivers')
+      .select('id, driver_id, full_name')
+      .in('id', topDriverIds.map((d) => d.driver_id));
+    (driversData ?? []).forEach((d) => {
+      driverNames.set(d.id, { name: d.full_name, code: d.driver_id });
+    });
+  }
+
+  const topDrivers = topDriverIds.map((d) => ({
+    driver_id: d.driver_id,
+    name: driverNames.get(d.driver_id)?.name ?? '—',
+    code: driverNames.get(d.driver_id)?.code ?? '—',
+    revenue: d.revenue,
+    earnings: d.earnings,
+    net: d.revenue - d.earnings,
+  }));
+
+  return NextResponse.json({
+    range: { from, to, key: rangeKey },
+
+    pl: {
+      revenue: confirmedRevenue,
+      pendingRevenue,
+      expenses: approvedExpenses,
+      pendingExpenses,
+      driverEarnings: approvedEarnings,
+      driverPayments: paidToDrivers,
+      grossProfit,
+      operatingProfit,
+      netProfit,
+      grossMargin,
+      operatingMargin,
+      netMargin,
+    },
+
+    revenueBySource,
+    expensesByCategory,
+    expensesBySource,
+
+    metrics: {
+      tripsCount,
+      totalDistance,
+      avgDistancePerTrip,
+      revenuePerKm,
+      expensePerKm,
+    },
+
+    monthly,
+    topVehicles,
+    topDrivers,
+    vehicleCount: vehicles.length,
+  });
 }

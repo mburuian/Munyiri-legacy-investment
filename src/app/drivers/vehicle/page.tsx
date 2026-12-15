@@ -6,8 +6,7 @@ import Link from "next/link";
 import {
   Car, Gauge, Fuel, Wrench, Shield, FileText, AlertTriangle,
   Calendar, Loader2, ArrowLeft, CheckCircle2, PlusCircle,
-  Camera, AlertCircle, Clock, ChevronRight, ChevronDown, X,
-  ShieldAlert, Info, MapPin, Download, Phone, User,
+  AlertCircle, X, Download,
 } from "lucide-react";
 import DriverShell from "../../components/driver/DriverShell";
 
@@ -90,6 +89,14 @@ interface VehicleResponse {
 
 type TabKey = "overview" | "documents" | "maintenance" | "issues";
 
+// ✅ FIX: explicit interface for tab items — makes `count` optional and typed
+interface TabItem {
+  key: TabKey;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  count?: number;
+}
+
 /* ---------- Utilities ---------- */
 const fmtKES = (n: number | null | undefined) =>
   `KES ${Number(n ?? 0).toLocaleString("en-KE")}`;
@@ -109,7 +116,6 @@ export default function DriverVehiclePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>("overview");
-
   const [showOdoForm, setShowOdoForm] = useState(false);
 
   const load = useCallback(async () => {
@@ -129,7 +135,6 @@ export default function DriverVehiclePage() {
 
   useEffect(() => { load(); }, [load]);
 
-  /* Alerts derived from expiry + safety */
   const alerts = useMemo(() => {
     if (!data?.vehicle) return [];
     const v = data.vehicle;
@@ -137,17 +142,9 @@ export default function DriverVehiclePage() {
 
     const safety = (v.safety_status || "safe").toLowerCase();
     if (safety === "unsafe") {
-      list.push({
-        tone: "danger",
-        title: "Vehicle marked unsafe to operate",
-        message: "Contact management before using this vehicle.",
-      });
+      list.push({ tone: "danger", title: "Vehicle marked unsafe to operate", message: "Contact management before using this vehicle." });
     } else if (safety !== "safe") {
-      list.push({
-        tone: "warning",
-        title: "Vehicle requires attention",
-        message: "Report to management before your next trip.",
-      });
+      list.push({ tone: "warning", title: "Vehicle requires attention", message: "Report to management before your next trip." });
     }
 
     const insuranceDays = daysUntil(v.insurance_expiry);
@@ -175,7 +172,6 @@ export default function DriverVehiclePage() {
     return list;
   }, [data]);
 
-  /* ---------- Loading ---------- */
   if (loading) {
     return (
       <DriverShell pageTitle="My Vehicle" pageSubtitle="Loading…">
@@ -187,7 +183,6 @@ export default function DriverVehiclePage() {
     );
   }
 
-  /* ---------- Error ---------- */
   if (error) {
     return (
       <DriverShell pageTitle="My Vehicle" pageSubtitle="Error">
@@ -197,7 +192,7 @@ export default function DriverVehiclePage() {
           <p className="text-xs text-slate-500 mt-1">{error}</p>
           <button
             onClick={load}
-            className="mt-4 px-4 py-2.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 min-h-[44px]"
+            className="mt-4 px-4 py-2.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 min-h-11"
           >
             Try again
           </button>
@@ -206,7 +201,6 @@ export default function DriverVehiclePage() {
     );
   }
 
-  /* ---------- No vehicle ---------- */
   if (!data?.vehicle) {
     return (
       <DriverShell pageTitle="My Vehicle" pageSubtitle="No vehicle assigned">
@@ -220,7 +214,7 @@ export default function DriverVehiclePage() {
           </p>
           <Link
             href="/dashboards/drivers"
-            className="inline-flex items-center gap-2 mt-6 px-4 py-2.5 text-sm text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 min-h-[44px]"
+            className="inline-flex items-center gap-2 mt-6 px-4 py-2.5 text-sm text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 min-h-11"
           >
             <ArrowLeft className="w-4 h-4" /> Back to dashboard
           </Link>
@@ -231,6 +225,14 @@ export default function DriverVehiclePage() {
 
   const v = data.vehicle;
   const s = data.service;
+
+  // ✅ FIX: properly typed array using the TabItem interface
+  const tabs: TabItem[] = [
+    { key: "overview", label: "Overview", icon: Car },
+    { key: "documents", label: "Documents", icon: FileText, count: data.documents?.length },
+    { key: "maintenance", label: "Maintenance", icon: Wrench, count: data.maintenance?.length },
+    { key: "issues", label: "Issues", icon: AlertCircle, count: data.issues?.length },
+  ];
 
   return (
     <DriverShell
@@ -247,7 +249,7 @@ export default function DriverVehiclePage() {
       }
     >
       <div className="space-y-4 pb-24 md:pb-6">
-        {/* ---------- Alerts ---------- */}
+        {/* Alerts */}
         {alerts.length > 0 && (
           <div className="space-y-2">
             {alerts.map((a, i) => (
@@ -256,9 +258,8 @@ export default function DriverVehiclePage() {
           </div>
         )}
 
-        {/* ---------- Hero vehicle card ---------- */}
+        {/* Hero vehicle card */}
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-          {/* Photo */}
           <div className="relative h-40 md:h-52 bg-slate-100">
             {v.photo_url ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -272,12 +273,10 @@ export default function DriverVehiclePage() {
                 <Car className="w-16 h-16 text-slate-300" />
               </div>
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-            {/* Status pill on image */}
+            <div className="absolute inset-0 bg-linear-to-t from-black/60 via-transparent to-transparent" />
             <div className="absolute top-3 right-3">
               <StatusPill status={v.status} light />
             </div>
-            {/* Reg number on image */}
             <div className="absolute bottom-3 left-4 right-4">
               <p className="text-2xl md:text-3xl font-bold text-white font-mono tracking-tight drop-shadow-md">
                 {v.registration_number}
@@ -288,19 +287,9 @@ export default function DriverVehiclePage() {
             </div>
           </div>
 
-          {/* Quick stats grid */}
           <div className="grid grid-cols-2 md:grid-cols-4 divide-x divide-y md:divide-y-0 divide-slate-100">
-            <QuickStat
-              icon={Gauge}
-              label="Odometer"
-              value={`${v.current_odometer.toLocaleString()} km`}
-            />
-            <QuickStat
-              icon={Fuel}
-              label="Fuel"
-              value={v.fuel_type}
-              capitalize
-            />
+            <QuickStat icon={Gauge} label="Odometer" value={`${v.current_odometer.toLocaleString()} km`} />
+            <QuickStat icon={Fuel} label="Fuel" value={v.fuel_type} capitalize />
             <QuickStat
               icon={CheckCircle2}
               label="Condition"
@@ -316,7 +305,7 @@ export default function DriverVehiclePage() {
           </div>
         </div>
 
-        {/* ---------- Service + Mileage cards ---------- */}
+        {/* Service + Mileage cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <ServiceCard service={s} />
           <MileageCard
@@ -326,24 +315,17 @@ export default function DriverVehiclePage() {
           />
         </div>
 
-        {/* ---------- Tabs (sticky) ---------- */}
+        {/* Tabs (sticky) */}
         <div className="sticky top-0 z-10 -mx-4 md:-mx-6 px-4 md:px-6 py-2 bg-white/95 backdrop-blur border-b border-slate-100">
           <div className="flex gap-1 overflow-x-auto scrollbar-hide -mx-1 px-1">
-            {(
-              [
-                { key: "overview", label: "Overview", icon: Car },
-                { key: "documents", label: "Documents", icon: FileText, count: data.documents?.length },
-                { key: "maintenance", label: "Maintenance", icon: Wrench, count: data.maintenance?.length },
-                { key: "issues", label: "Issues", icon: AlertCircle, count: data.issues?.length },
-              ] as const
-            ).map((t) => {
+            {tabs.map((t) => {
               const Icon = t.icon;
               const active = tab === t.key;
               return (
                 <button
                   key={t.key}
                   onClick={() => setTab(t.key)}
-                  className={`flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors min-h-[44px] ${
+                  className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors min-h-11 ${
                     active
                       ? "bg-blue-600 text-white shadow-sm"
                       : "text-slate-600 hover:bg-slate-100"
@@ -366,24 +348,24 @@ export default function DriverVehiclePage() {
           </div>
         </div>
 
-        {/* ---------- Tab content ---------- */}
+        {/* Tab content */}
         {tab === "overview" && <OverviewTab data={data} />}
         {tab === "documents" && <DocumentsTab documents={data.documents ?? []} />}
         {tab === "maintenance" && <MaintenanceTab maintenance={data.maintenance ?? []} />}
         {tab === "issues" && <IssuesTab issues={data.issues ?? []} />}
       </div>
 
-      {/* ---------- Sticky mobile action bar ---------- */}
+      {/* Sticky mobile action bar */}
       <div className="fixed bottom-0 left-0 right-0 md:hidden z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
         <button
           onClick={() => setShowOdoForm(true)}
-          className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700 active:bg-blue-800 min-h-[48px] transition-colors"
+          className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700 active:bg-blue-800 min-h-12 transition-colors"
         >
           <Gauge className="w-4 h-4" /> Record mileage
         </button>
       </div>
 
-      {/* ---------- Odometer form (bottom sheet) ---------- */}
+      {/* Odometer modal */}
       {showOdoForm && (
         <OdometerModal
           vehicle={v}
@@ -397,19 +379,15 @@ export default function DriverVehiclePage() {
 
 /* ------------------ Sub-components ------------------ */
 
-function AlertBanner({
-  tone, title, message,
-}: { tone: "danger" | "warning"; title: string; message: string }) {
+function AlertBanner({ tone, title, message }: { tone: "danger" | "warning"; title: string; message: string }) {
   const isDanger = tone === "danger";
   return (
     <div
       className={`flex items-start gap-3 p-3.5 rounded-xl border ${
-        isDanger
-          ? "bg-rose-50 border-rose-200 text-rose-900"
-          : "bg-amber-50 border-amber-200 text-amber-900"
+        isDanger ? "bg-rose-50 border-rose-200 text-rose-900" : "bg-amber-50 border-amber-200 text-amber-900"
       }`}
     >
-      <AlertTriangle className={`w-5 h-5 flex-shrink-0 mt-0.5 ${isDanger ? "text-rose-600" : "text-amber-600"}`} />
+      <AlertTriangle className={`w-5 h-5 shrink-0 mt-0.5 ${isDanger ? "text-rose-600" : "text-amber-600"}`} />
       <div className="min-w-0">
         <p className="text-sm font-semibold">{title}</p>
         <p className={`text-xs mt-0.5 ${isDanger ? "text-rose-700" : "text-amber-700"}`}>{message}</p>
@@ -467,21 +445,15 @@ function ServiceCard({ service: s }: { service?: ServiceInfo }) {
           <Wrench className="w-4 h-4" />
           <h3 className="text-sm font-semibold">Next service</h3>
         </div>
-        <span className="text-[10px] font-semibold uppercase tracking-wider">
-          {labelMap[s.status]}
-        </span>
+        <span className="text-[10px] font-semibold uppercase tracking-wider">{labelMap[s.status]}</span>
       </div>
 
       {s.status === "not_configured" ? (
-        <p className="text-sm mt-2 opacity-80">
-          Service schedule not configured. Contact management.
-        </p>
+        <p className="text-sm mt-2 opacity-80">Service schedule not configured. Contact management.</p>
       ) : (
         <>
           <p className="text-xl font-bold tabular-nums">
-            {s.nextServiceMileage != null
-              ? `${s.nextServiceMileage.toLocaleString()} km`
-              : "—"}
+            {s.nextServiceMileage != null ? `${s.nextServiceMileage.toLocaleString()} km` : "—"}
           </p>
           {s.kmRemaining != null && (
             <p className="text-xs mt-0.5 opacity-80">
@@ -605,7 +577,7 @@ function InfoRow({
 }: { label: string; value: string; capitalize?: boolean; mono?: boolean }) {
   return (
     <div className="flex items-center justify-between gap-3 py-2 text-sm">
-      <span className="text-slate-500 flex-shrink-0">{label}</span>
+      <span className="text-slate-500 shrink-0">{label}</span>
       <span className={`text-slate-900 font-medium text-right truncate ${capitalize ? "capitalize" : ""} ${mono ? "font-mono text-xs" : ""}`}>
         {value || "—"}
       </span>
@@ -620,17 +592,13 @@ function ExpiryRow({ label, expiry }: { label: string; expiry: string | null }) 
 
   return (
     <div className="flex items-center justify-between gap-3 py-2 text-sm">
-      <span className="text-slate-500 flex-shrink-0">{label}</span>
+      <span className="text-slate-500 shrink-0">{label}</span>
       <div className="text-right">
-        <p className={`font-medium tabular-nums ${
-          isExpired ? "text-rose-600" : isSoon ? "text-amber-600" : "text-slate-900"
-        }`}>
+        <p className={`font-medium tabular-nums ${isExpired ? "text-rose-600" : isSoon ? "text-amber-600" : "text-slate-900"}`}>
           {fmtDate(expiry)}
         </p>
         {isSoon && (
-          <p className={`text-[10px] mt-0.5 font-medium ${
-            isExpired ? "text-rose-600" : "text-amber-600"
-          }`}>
+          <p className={`text-[10px] mt-0.5 font-medium ${isExpired ? "text-rose-600" : "text-amber-600"}`}>
             {isExpired ? `Expired ${Math.abs(days!)}d ago` : `Expires in ${days}d`}
           </p>
         )}
@@ -664,7 +632,7 @@ function DocumentsTab({ documents }: { documents: DocRow[] }) {
             className="block bg-white border border-slate-200 rounded-xl p-4 hover:border-slate-300 active:bg-slate-50 transition-colors"
           >
             <div className="flex items-center gap-3">
-              <div className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${
+              <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
                 expiring ? "bg-amber-50 text-amber-600" : "bg-blue-50 text-blue-600"
               }`}>
                 <FileText className="w-5 h-5" />
@@ -685,7 +653,7 @@ function DocumentsTab({ documents }: { documents: DocRow[] }) {
                   </p>
                 )}
               </div>
-              <Download className="w-4 h-4 text-slate-400 flex-shrink-0" />
+              <Download className="w-4 h-4 text-slate-400 shrink-0" />
             </div>
           </a>
         );
@@ -715,25 +683,15 @@ function MaintenanceTab({ maintenance }: { maintenance: MaintRow[] }) {
             </p>
             <StatusPill status={m.status} />
           </div>
-          {m.description && (
-            <p className="text-sm text-slate-700 mb-2">{m.description}</p>
-          )}
+          {m.description && <p className="text-sm text-slate-700 mb-2">{m.description}</p>}
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
-            <span className="inline-flex items-center gap-1">
-              <Calendar className="w-3 h-3" /> {fmtDate(m.service_date)}
-            </span>
+            <span className="inline-flex items-center gap-1"><Calendar className="w-3 h-3" /> {fmtDate(m.service_date)}</span>
             {m.odometer_at_service != null && (
-              <span className="inline-flex items-center gap-1">
-                <Gauge className="w-3 h-3" /> {m.odometer_at_service.toLocaleString()} km
-              </span>
+              <span className="inline-flex items-center gap-1"><Gauge className="w-3 h-3" /> {m.odometer_at_service.toLocaleString()} km</span>
             )}
-            {m.cost != null && (
-              <span className="font-medium text-slate-700">{fmtKES(m.cost)}</span>
-            )}
+            {m.cost != null && <span className="font-medium text-slate-700">{fmtKES(m.cost)}</span>}
           </div>
-          {m.provider_name && (
-            <p className="text-xs text-slate-500 mt-1.5">Provider: {m.provider_name}</p>
-          )}
+          {m.provider_name && <p className="text-xs text-slate-500 mt-1.5">Provider: {m.provider_name}</p>}
         </div>
       ))}
     </div>
@@ -757,9 +715,7 @@ function IssuesTab({ issues }: { issues: IssueRow[] }) {
         <div key={i.id} className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="flex items-start justify-between gap-2 mb-1.5">
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-slate-900 capitalize">
-                {i.category.replace(/_/g, " ")}
-              </p>
+              <p className="text-sm font-semibold text-slate-900 capitalize">{i.category.replace(/_/g, " ")}</p>
               <div className="flex items-center gap-2 mt-1">
                 <SeverityPill severity={i.severity} />
                 <span className="text-xs text-slate-500">·</span>
@@ -771,9 +727,7 @@ function IssuesTab({ issues }: { issues: IssueRow[] }) {
           <p className="text-sm text-slate-700 mt-2">{i.description}</p>
           {i.admin_response && (
             <div className="mt-3 p-3 bg-blue-50 border border-blue-100 rounded-lg">
-              <p className="text-[10px] font-semibold text-blue-700 uppercase tracking-wider mb-1">
-                Admin response
-              </p>
+              <p className="text-[10px] font-semibold text-blue-700 uppercase tracking-wider mb-1">Admin response</p>
               <p className="text-xs text-blue-900">{i.admin_response}</p>
             </div>
           )}
@@ -820,14 +774,10 @@ function ListPreviewCard({
             <div key={it.id} className="py-2 flex items-center justify-between gap-2">
               <div className="min-w-0 flex-1">
                 <p className="text-sm text-slate-900 font-medium truncate">{it.primary}</p>
-                {it.secondary && (
-                  <p className="text-xs text-slate-500 mt-0.5">{it.secondary}</p>
-                )}
+                {it.secondary && <p className="text-xs text-slate-500 mt-0.5">{it.secondary}</p>}
               </div>
-              <div className="text-right flex-shrink-0">
-                {it.trailing && (
-                  <p className="text-sm font-semibold text-slate-900 tabular-nums">{it.trailing}</p>
-                )}
+              <div className="text-right shrink-0">
+                {it.trailing && <p className="text-sm font-semibold text-slate-900 tabular-nums">{it.trailing}</p>}
                 {it.badge && (
                   <span className="text-[10px] text-slate-500 uppercase tracking-wider">
                     {it.badge.replace(/_/g, " ")}
@@ -844,11 +794,7 @@ function ListPreviewCard({
 
 function EmptyTab({
   icon: Icon, title, description,
-}: {
-  icon: React.ComponentType<{ className?: string }>;
-  title: string;
-  description: string;
-}) {
+}: { icon: React.ComponentType<{ className?: string }>; title: string; description: string }) {
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
       <div className="w-14 h-14 rounded-full bg-slate-100 flex items-center justify-center mx-auto mb-3">
@@ -881,14 +827,10 @@ function StatusPill({ status, light }: { status: string; light?: boolean }) {
   const base = light
     ? "inline-flex px-2.5 py-1 text-xs font-semibold rounded-full border shadow-sm bg-white text-slate-800 border-white/20 backdrop-blur"
     : `inline-flex px-2 py-0.5 text-xs font-medium rounded-md border ${map[s] || "bg-slate-100 text-slate-600 border-slate-200"}`;
-  return (
-    <span className={base}>
-      {s.replace(/_/g, " ")}
-    </span>
-  );
+  return <span className={base}>{s.replace(/_/g, " ")}</span>;
 }
 
-/* ---------- Odometer modal (bottom sheet) ---------- */
+/* ---------- Odometer modal ---------- */
 function OdometerModal({
   vehicle: v, onClose, onSuccess,
 }: { vehicle: Vehicle; onClose: () => void; onSuccess: () => void }) {
@@ -945,7 +887,7 @@ function OdometerModal({
       aria-modal="true"
       aria-label="Record odometer reading"
     >
-      <div className="bg-white w-full md:max-w-sm rounded-t-2xl md:rounded-2xl shadow-2xl max-h-[90vh] flex flex-col animate-in slide-in-from-bottom md:zoom-in-95">
+      <div className="bg-white w-full md:max-w-sm rounded-t-2xl md:rounded-2xl shadow-2xl max-h-[90vh] flex flex-col">
         <div className="md:hidden flex justify-center pt-2 pb-1">
           <span className="w-10 h-1 bg-slate-300 rounded-full" />
         </div>
@@ -953,15 +895,9 @@ function OdometerModal({
         <div className="flex items-center justify-between px-5 pt-3 md:pt-5 pb-3 border-b border-slate-100">
           <div>
             <h3 className="text-base font-semibold text-slate-900">Record mileage</h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Current: {v.current_odometer.toLocaleString()} km
-            </p>
+            <p className="text-xs text-slate-500 mt-0.5">Current: {v.current_odometer.toLocaleString()} km</p>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 -mr-2 hover:bg-slate-100 rounded-lg"
-            aria-label="Close"
-          >
+          <button onClick={onClose} className="p-2 -mr-2 hover:bg-slate-100 rounded-lg" aria-label="Close">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -983,13 +919,9 @@ function OdometerModal({
                   className="w-full px-3 py-3 text-lg font-bold border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 tabular-nums pr-12"
                   autoFocus
                 />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm font-medium text-slate-400">
-                  km
-                </span>
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm font-medium text-slate-400">km</span>
               </div>
-              <p className="text-xs text-slate-500 mt-1.5">
-                Must be at least {v.current_odometer.toLocaleString()} km
-              </p>
+              <p className="text-xs text-slate-500 mt-1.5">Must be at least {v.current_odometer.toLocaleString()} km</p>
             </label>
 
             <label className="block">
@@ -1007,7 +939,7 @@ function OdometerModal({
 
             {err && (
               <div className="flex items-start gap-2 p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 text-xs">
-                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{err}</span>
               </div>
             )}
@@ -1017,20 +949,16 @@ function OdometerModal({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 px-4 py-2.5 text-sm border border-slate-200 rounded-lg hover:bg-slate-50 min-h-[44px]"
+              className="flex-1 px-4 py-2.5 text-sm border border-slate-200 rounded-lg hover:bg-slate-50 min-h-11"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 min-h-[44px]"
+              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 min-h-11"
             >
-              {submitting ? (
-                <><Loader2 className="w-4 h-4 animate-spin" /> Submitting…</>
-              ) : (
-                "Submit"
-              )}
+              {submitting ? (<><Loader2 className="w-4 h-4 animate-spin" /> Submitting…</>) : "Submit"}
             </button>
           </div>
         </form>

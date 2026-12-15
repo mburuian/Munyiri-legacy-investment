@@ -1,15 +1,14 @@
 // src/app/api/admin/drivers/admit/route.ts
 import { NextResponse } from 'next/server';
-import { verifyAuthFromCookie } from '../..//../../lib/firebase/admin';
+import { verifyAuthFromCookie } from '../../../../lib/firebase/admin';
 import { supabaseAdmin } from '../../../../lib/supabase/server';
 import { getAuth } from 'firebase-admin/auth';
-import '../..//../../lib/firebase/admin';
+import '../../../../lib/firebase/admin';
 import { sendEmail } from '../../../../lib/email/send';
 
 export const runtime = 'nodejs';
 
 interface AdmitPayload {
-  // Personal
   full_name: string;
   email: string;
   phone: string;
@@ -18,25 +17,17 @@ interface AdmitPayload {
   national_id?: string;
   emergency_contact_name?: string;
   emergency_contact_phone?: string;
-
-  // License
   license_number: string;
   license_category?: string;
   license_issue_date?: string;
   license_expiry_date: string;
   license_issuing_authority?: string;
   experience_years?: number;
-
-  // Employment
   employment_date?: string;
   employment_type?: string;
   employment_status?: string;
   notes?: string;
-
-  // Optional vehicle assignment
   vehicle_id?: string;
-
-  // Document URLs (from upload step)
   photo_url?: string;
   license_front_url?: string;
   license_back_url?: string;
@@ -87,7 +78,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: `License already registered to ${existingLicense.full_name}` }, { status: 409 });
   }
 
-  // 4. Create Firebase user via Admin SDK
+  // 4. Create Firebase user
   let firebaseUid: string | null = null;
   try {
     const firebaseUser = await getAuth().createUser({
@@ -124,7 +115,6 @@ export async function POST(request: Request) {
     .single();
 
   if (profileErr || !profile) {
-    // Rollback: delete Firebase user
     try { await getAuth().deleteUser(firebaseUid); } catch {}
     console.error('[admit] profile insert error:', profileErr);
     return NextResponse.json({ error: profileErr?.message ?? 'Failed to create profile' }, { status: 500 });
@@ -165,14 +155,13 @@ export async function POST(request: Request) {
     .single();
 
   if (driverErr || !driver) {
-    // Rollback: delete profile + Firebase user
     await supabaseAdmin.from('profiles').delete().eq('id', firebaseUid);
     try { await getAuth().deleteUser(firebaseUid); } catch {}
     console.error('[admit] driver insert error:', driverErr);
     return NextResponse.json({ error: driverErr?.message ?? 'Failed to create driver' }, { status: 500 });
   }
 
-  // 7. Create document rows for uploaded files
+  // 7. Create document rows
   const docInserts: Array<{ driver_id: string; document_type: string; file_path: string; uploaded_by: string }> = [];
   if (body.photo_url) docInserts.push({ driver_id: driver.id, document_type: 'profile_photo', file_path: body.photo_url, uploaded_by: auth.user.uid });
   if (body.license_front_url) docInserts.push({ driver_id: driver.id, document_type: 'license_front', file_path: body.license_front_url, uploaded_by: auth.user.uid });
@@ -225,7 +214,6 @@ export async function POST(request: Request) {
     });
   } catch (err) {
     console.error('[admit] activation link error:', err);
-    // Not fatal — admin can resend later
   }
 
   // 10. Send onboarding email
@@ -278,7 +266,7 @@ export async function POST(request: Request) {
     },
   }).then(({ error }) => { if (error) console.error('[admit] audit log error:', error); });
 
-  // 12. Success
+  // 12. Success — includes activation_link for WhatsApp/SMS deep links
   return NextResponse.json({
     driver: {
       id: driver.id,
@@ -291,6 +279,7 @@ export async function POST(request: Request) {
     },
     assigned_vehicle: assignedVehicle,
     email_sent: emailResult.ok,
+    activation_link: activationLink,           // ← NEW: page uses this for WhatsApp/SMS buttons
     activation_link_sent: !!activationLink,
     uid: firebaseUid,
   }, { status: 201 });
