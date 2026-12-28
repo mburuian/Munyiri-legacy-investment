@@ -3,18 +3,17 @@
 import { useState, useEffect, Suspense, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import * as React from 'react';
+import * as React from "react";
+import type { Auth, User as FirebaseUser, Unsubscribe } from "firebase/auth";
 import {
   ArrowLeft,
   UserCircle,
-  Mail,
   Phone,
   IdCard,
   Car,
   Calendar,
   Star,
   TrendingUp,
-  TrendingDown,
   CircleDollarSign,
   Award,
   AlertTriangle,
@@ -25,8 +24,6 @@ import {
   MapPin,
   Gauge,
   Truck,
-  Fuel,
-  Wrench,
   CheckCircle,
   XCircle,
   Activity,
@@ -34,23 +31,75 @@ import {
   Edit2,
   Save,
   X,
-  Check,
-  ChevronDown,
   Users,
   Search,
   Camera,
-  Upload
+  Upload,
 } from "lucide-react";
 
-// Firebase will be dynamically imported on client side only
-let auth: any = null;
-let onAuthStateChanged: any = null;
+// Firebase is dynamically imported on client side only
+let auth: Auth | null = null;
+let onAuthStateChanged:
+  | ((auth: Auth, next: (user: FirebaseUser | null) => void) => Unsubscribe)
+  | null = null;
 
 // Constants
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5MB
-const VALID_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/jpg', 'image/webp'];
+const VALID_IMAGE_TYPES = ["image/jpeg", "image/png", "image/jpg", "image/webp"];
 
 // Types
+interface LastMaintenance {
+  id?: string;
+  date?: string;
+  description?: string;
+  cost?: number;
+}
+
+interface TripActivity {
+  id: string;
+  from?: string;
+  to?: string;
+  status?: string;
+  date: string;
+  distance?: number;
+  fare?: number;
+}
+
+interface IncomeActivity {
+  id: string;
+  amount?: number;
+  date?: string;
+  description?: string;
+}
+
+interface ExpenseActivity {
+  id: string;
+  amount?: number;
+  date?: string;
+  description?: string;
+}
+
+interface DriverAlert {
+  id: string;
+  type?: string;
+  message?: string;
+  severity?: string;
+  date?: string;
+}
+
+interface PerformanceSnapshot {
+  tripsCount: number;
+  totalIncome: number;
+  rating: number;
+  period?: string;
+}
+
+interface MonthlyPerformance {
+  month: string;
+  income: number;
+  trips: number;
+}
+
 interface DriverDetailsResponse {
   success: boolean;
   driver: {
@@ -73,7 +122,7 @@ interface DriverDetailsResponse {
     totalTrips: number;
     totalDistance: number;
     totalEarnings: number;
-    lastMaintenance: any;
+    lastMaintenance: LastMaintenance | null;
     documents: Array<{
       type: string;
       expiryDate: string;
@@ -86,18 +135,14 @@ interface DriverDetailsResponse {
     month: { income: number; trips: number; expenses: number };
     allTime: { income: number; trips: number; expenses: number; distance: number };
   };
-  monthlyPerformance: Array<{
-    month: string;
-    income: number;
-    trips: number;
-  }>;
+  monthlyPerformance: MonthlyPerformance[];
   recentActivity: {
-    trips: Array<any>;
-    income: Array<any>;
-    expenses: Array<any>;
+    trips: TripActivity[];
+    income: IncomeActivity[];
+    expenses: ExpenseActivity[];
   };
-  alerts: Array<any>;
-  performance: Array<any>;
+  alerts: DriverAlert[];
+  performance: PerformanceSnapshot[];
 }
 
 interface VehicleOption {
@@ -107,6 +152,26 @@ interface VehicleOption {
   capacity: number;
   status: string;
   driverId: string | null;
+}
+
+interface VehiclesApiResponse {
+  vehicles?: VehicleOption[];
+  items?: VehicleOption[];
+}
+
+interface ImagesApiResponse {
+  images?: Array<{ url: string; id?: string }>;
+}
+
+interface UploadApiResponse {
+  image?: { url?: string };
+  error?: string;
+}
+
+interface UpdateFieldPayload {
+  phone?: string;
+  licenseNumber?: string;
+  status?: string;
 }
 
 function DriverDetailContent({ id }: { id: string }) {
@@ -119,11 +184,11 @@ function DriverDetailContent({ id }: { id: string }) {
   const [firebaseReady, setFirebaseReady] = useState(false);
   const [availableVehicles, setAvailableVehicles] = useState<VehicleOption[]>([]);
   const [showVehicleModal, setShowVehicleModal] = useState(false);
-  const [searchVehicleTerm, setSearchVehicleTerm] = useState('');
+  const [searchVehicleTerm, setSearchVehicleTerm] = useState("");
   const [saving, setSaving] = useState(false);
   const [editingField, setEditingField] = useState<string | null>(null);
-  const [editValue, setEditValue] = useState('');
-  
+  const [editValue, setEditValue] = useState("");
+
   // Photo upload states
   const [showPhotoModal, setShowPhotoModal] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -131,43 +196,115 @@ function DriverDetailContent({ id }: { id: string }) {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Editable fields state
-  const [editablePhone, setEditablePhone] = useState('');
-  const [editableLicense, setEditableLicense] = useState('');
-  const [editableStatus, setEditableStatus] = useState('');
-
-  // Load Firebase dynamically
+  // Load Firebase dynamically (use @/ alias)
   useEffect(() => {
     const loadFirebase = async () => {
       try {
-        const firebaseModule = await import('../../../../../lib/firebase/client');
-        const authModule = await import('firebase/auth');
-        
-        auth = firebaseModule.auth;
+        const firebaseModule = await import("../../../../lib/firebase/client");
+        const authModule = await import("firebase/auth");
+
+        auth = firebaseModule.auth as Auth;
         onAuthStateChanged = authModule.onAuthStateChanged;
-        setFirebaseReady(true);
-      } catch (error) {
-        console.error('Failed to load Firebase:', error);
-        setError('Failed to initialize authentication');
+      } catch (err) {
+        console.error("Failed to load Firebase:", err);
+        setError("Failed to initialize authentication");
+      } finally {
         setFirebaseReady(true);
       }
     };
-    
+
     loadFirebase();
   }, []);
 
+  const loadDriver = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const user = auth?.currentUser;
+      if (!user) {
+        router.push("/auth/login");
+        return;
+      }
+
+      const token = await user.getIdToken();
+
+      const response = await fetch(`/api/admin/drivers/${id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!response.ok) {
+        if (response.status === 404) throw new Error("Driver not found");
+        if (response.status === 403) throw new Error("Admin access required");
+        if (response.status === 401) {
+          router.push("/auth/login");
+          return;
+        }
+        throw new Error("Failed to load driver");
+      }
+
+      const data: DriverDetailsResponse = await response.json();
+
+      // Fetch driver avatar if not already in response
+      if (!data.driver.avatar) {
+        try {
+          const imagesResponse = await fetch(
+            `/api/upload?entityType=driver&entityId=${id}`,
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+          if (imagesResponse.ok) {
+            const imagesData: ImagesApiResponse = await imagesResponse.json();
+            if (imagesData.images && imagesData.images.length > 0) {
+              data.driver.avatar = imagesData.images[0]?.url ?? null;
+            }
+          }
+        } catch (err) {
+          console.error("Error fetching driver avatar:", err);
+        }
+      }
+
+      setDriverData(data);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed to load driver";
+      console.error("Error loading driver:", err);
+      setError(message);
+    } finally {
+      setLoading(false);
+    }
+  }, [id, router]);
+
+  const loadAvailableVehicles = useCallback(async () => {
+    try {
+      const user = auth?.currentUser;
+      const token = await user?.getIdToken();
+
+      const response = await fetch("/api/admin/vehicles?limit=100", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (response.ok) {
+        const data: VehiclesApiResponse = await response.json();
+        const vehicles = data.vehicles || data.items || [];
+        setAvailableVehicles(vehicles);
+      }
+    } catch (err) {
+      console.error("Error loading vehicles:", err);
+    }
+  }, []);
+
+  // Auth-gated data load
   useEffect(() => {
-    if (!firebaseReady) return;
-    
+    if (!firebaseReady || !auth || !onAuthStateChanged) return;
+
     if (!id) {
-      setError('Invalid driver ID');
+      setError("Invalid driver ID");
       setLoading(false);
       return;
     }
 
-    const unsubscribe = onAuthStateChanged(auth, (user: any) => {
+    const unsubscribe = onAuthStateChanged(auth, (user: FirebaseUser | null) => {
       if (!user) {
-        router.push('/auth/login');
+        router.push("/auth/login");
         return;
       }
       loadDriver();
@@ -175,7 +312,7 @@ function DriverDetailContent({ id }: { id: string }) {
     });
 
     return () => unsubscribe();
-  }, [id, firebaseReady]);
+  }, [id, firebaseReady, router, loadDriver, loadAvailableVehicles]);
 
   // Cleanup preview URL
   useEffect(() => {
@@ -186,126 +323,45 @@ function DriverDetailContent({ id }: { id: string }) {
     };
   }, [imagePreview]);
 
-  const loadDriver = async () => {
-    setLoading(true);
-    setError(null);
-    
-    try {
-      const user = auth?.currentUser;
-      if (!user) {
-        router.push('/auth/login');
-        return;
-      }
-      
-      const token = await user.getIdToken();
-      
-      const response = await fetch(`/api/admin/drivers/${id}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-      
-      if (!response.ok) {
-        if (response.status === 404) throw new Error('Driver not found');
-        if (response.status === 403) throw new Error('Admin access required');
-        if (response.status === 401) {
-          router.push('/auth/login');
-          return;
-        }
-        throw new Error('Failed to load driver');
-      }
-      
-      const data = await response.json();
-      
-      // Fetch driver avatar if not already in response
-      if (!data.driver.avatar) {
-        try {
-          const imagesResponse = await fetch(`/api/upload?entityType=driver&entityId=${id}`, {
-            headers: { 'Authorization': `Bearer ${token}` }
-          });
-          if (imagesResponse.ok) {
-            const imagesData = await imagesResponse.json();
-            if (imagesData.images && imagesData.images.length > 0) {
-              data.driver.avatar = imagesData.images[0]?.url;
-            }
-          }
-        } catch (error) {
-          console.error('Error fetching driver avatar:', error);
-        }
-      }
-      
-      setDriverData(data);
-      setEditablePhone(data.driver?.phone || '');
-      setEditableLicense(data.driver?.licenseNumber || '');
-      setEditableStatus(data.driver?.status || 'active');
-    } catch (error: any) {
-      console.error('Error loading driver:', error);
-      setError(error.message || 'Failed to load driver');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadAvailableVehicles = async () => {
-    try {
-      const user = auth?.currentUser;
-      const token = await user?.getIdToken();
-      
-      const response = await fetch('/api/admin/vehicles?limit=100', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      
-      if (response.ok) {
-        const data = await response.json();
-        const vehicles = data.vehicles || data.items || [];
-        setAvailableVehicles(vehicles);
-      }
-    } catch (error) {
-      console.error('Error loading vehicles:', error);
-    }
-  };
-
   const handleUpdateField = async (field: string, value: string) => {
     setSaving(true);
     setError(null);
-    
+
     try {
       const user = auth?.currentUser;
       const token = await user?.getIdToken();
-      
-      const updateData: any = {};
-      if (field === 'phone') updateData.phone = value;
-      if (field === 'licenseNumber') updateData.licenseNumber = value;
-      if (field === 'status') updateData.status = value;
-      
+
+      const updateData: UpdateFieldPayload = {};
+      if (field === "phone") updateData.phone = value;
+      if (field === "licenseNumber") updateData.licenseNumber = value;
+      if (field === "status") updateData.status = value;
+
       const response = await fetch(`/api/admin/drivers/${id}`, {
-        method: 'PUT',
+        method: "PUT",
         headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
         },
-        body: JSON.stringify(updateData)
+        body: JSON.stringify(updateData),
       });
-      
-      if (!response.ok) throw new Error('Failed to update');
-      
-      // Update local state
+
+      if (!response.ok) throw new Error("Failed to update");
+
       if (driverData) {
         setDriverData({
           ...driverData,
           driver: {
             ...driverData.driver,
-            [field]: value
-          }
+            [field]: value,
+          },
         });
       }
-      
+
       setEditingField(null);
       setSuccess(`${field} updated successfully!`);
       setTimeout(() => setSuccess(null), 3000);
-      
-    } catch (error) {
-      console.error('Error updating field:', error);
+    } catch (err) {
+      console.error("Error updating field:", err);
       setError(`Failed to update ${field}`);
     } finally {
       setSaving(false);
@@ -314,53 +370,50 @@ function DriverDetailContent({ id }: { id: string }) {
 
   const handleUploadPhoto = useCallback(async () => {
     if (!selectedFile || !driverData) return;
-    
+
     setUploadingPhoto(true);
     setError(null);
-    
+
     try {
       const user = auth?.currentUser;
       const token = await user?.getIdToken();
       const formData = new FormData();
-      formData.append('file', selectedFile);
-      formData.append('imageType', 'avatar');
-      formData.append('entityType', 'driver');
-      formData.append('entityId', driverData.driver.id);
-      
-      const response = await fetch('/api/upload', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-        },
+      formData.append("file", selectedFile);
+      formData.append("imageType", "avatar");
+      formData.append("entityType", "driver");
+      formData.append("entityId", driverData.driver.id);
+
+      const response = await fetch("/api/upload", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
         body: formData,
       });
-      
+
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to upload photo');
+        const errorData: UploadApiResponse = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || "Failed to upload photo");
       }
-      
-      const data = await response.json();
-      
-      setSuccess(`Photo uploaded successfully!`);
+
+      const data: UploadApiResponse = await response.json();
+
+      setSuccess("Photo uploaded successfully!");
       setShowPhotoModal(false);
       setSelectedFile(null);
       setImagePreview(null);
-      
-      // Update driver data with new avatar
+
       setDriverData({
         ...driverData,
         driver: {
           ...driverData.driver,
-          avatar: data.image?.url || imagePreview
-        }
+          avatar: data.image?.url || imagePreview,
+        },
       });
-      
+
       setTimeout(() => setSuccess(null), 3000);
-      
-    } catch (error: any) {
-      console.error('Error uploading photo:', error);
-      setError(error.message || 'Failed to upload photo');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed to upload photo";
+      console.error("Error uploading photo:", err);
+      setError(message);
     } finally {
       setUploadingPhoto(false);
     }
@@ -368,42 +421,42 @@ function DriverDetailContent({ id }: { id: string }) {
 
   const handleDeletePhoto = useCallback(async () => {
     if (!driverData) return;
-    if (!confirm('Are you sure you want to remove this driver\'s photo?')) return;
-    
+    if (!confirm("Are you sure you want to remove this driver's photo?")) return;
+
     setUploadingPhoto(true);
-    
+
     try {
       const user = auth?.currentUser;
       const token = await user?.getIdToken();
-      
-      const response = await fetch(`/api/upload?entityType=driver&entityId=${driverData.driver.id}&type=avatar`, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-        },
-      });
-      
+
+      const response = await fetch(
+        `/api/upload?entityType=driver&entityId=${driverData.driver.id}&type=avatar`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to delete photo');
+        const errorData: UploadApiResponse = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || "Failed to delete photo");
       }
-      
-      setSuccess(`Photo removed successfully!`);
-      
-      // Update driver data to remove avatar
+
+      setSuccess("Photo removed successfully!");
+
       setDriverData({
         ...driverData,
         driver: {
           ...driverData.driver,
-          avatar: null
-        }
+          avatar: null,
+        },
       });
-      
+
       setTimeout(() => setSuccess(null), 3000);
-      
-    } catch (error: any) {
-      console.error('Error deleting photo:', error);
-      setError(error.message || 'Failed to delete photo');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed to delete photo";
+      console.error("Error deleting photo:", err);
+      setError(message);
     } finally {
       setUploadingPhoto(false);
     }
@@ -412,17 +465,16 @@ function DriverDetailContent({ id }: { id: string }) {
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    
-    // Validate file
+
     if (!VALID_IMAGE_TYPES.includes(file.type)) {
-      setError('Invalid file type. Please upload JPEG, PNG, or WebP.');
+      setError("Invalid file type. Please upload JPEG, PNG, or WebP.");
       return;
     }
     if (file.size > MAX_IMAGE_SIZE) {
       setError(`File too large. Maximum size is ${MAX_IMAGE_SIZE / 1024 / 1024}MB.`);
       return;
     }
-    
+
     setSelectedFile(file);
     const preview = URL.createObjectURL(file);
     setImagePreview(preview);
@@ -439,54 +491,60 @@ function DriverDetailContent({ id }: { id: string }) {
   const handleAssignVehicle = async (vehicleId: string | null) => {
     setSaving(true);
     setError(null);
-    
+
     try {
       const user = auth?.currentUser;
       const token = await user?.getIdToken();
-      
+
       const response = await fetch(`/api/admin/drivers/${id}/vehicle`, {
-        method: 'PUT',
+        method: "PUT",
         headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
         },
-        body: JSON.stringify({ vehicleId })
+        body: JSON.stringify({ vehicleId }),
       });
-      
-      if (!response.ok) throw new Error('Failed to assign vehicle');
-      
+
+      if (!response.ok) throw new Error("Failed to assign vehicle");
+
       await loadDriver();
       setShowVehicleModal(false);
-      setSuccess(vehicleId ? 'Vehicle assigned successfully!' : 'Vehicle unassigned successfully!');
+      setSuccess(
+        vehicleId ? "Vehicle assigned successfully!" : "Vehicle unassigned successfully!"
+      );
       setTimeout(() => setSuccess(null), 3000);
-      
-    } catch (error) {
-      console.error('Error assigning vehicle:', error);
-      setError('Failed to assign vehicle');
+    } catch (err) {
+      console.error("Error assigning vehicle:", err);
+      setError("Failed to assign vehicle");
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!confirm('Are you sure you want to delete this driver? This action cannot be undone.')) return;
-    
+    if (
+      !confirm(
+        "Are you sure you want to delete this driver? This action cannot be undone."
+      )
+    )
+      return;
+
     setDeleteLoading(true);
     try {
       const user = auth?.currentUser;
       const token = await user?.getIdToken();
-      
+
       const response = await fetch(`/api/admin/drivers/${id}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${token}` }
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
       });
-      
-      if (!response.ok) throw new Error('Failed to delete driver');
-      
-      router.push('/dashboards/admin/drivers');
-    } catch (error) {
-      console.error('Error deleting driver:', error);
-      alert('Failed to delete driver');
+
+      if (!response.ok) throw new Error("Failed to delete driver");
+
+      router.push("/dashboards/admin/drivers");
+    } catch (err) {
+      console.error("Error deleting driver:", err);
+      alert("Failed to delete driver");
     } finally {
       setDeleteLoading(false);
     }
@@ -494,79 +552,76 @@ function DriverDetailContent({ id }: { id: string }) {
 
   const handleExport = () => {
     if (!driverData) return;
-    
+
     const exportData = {
       driver: driverData.driver,
       vehicle: driverData.vehicle,
       stats: driverData.stats,
-      monthlyPerformance: driverData.monthlyPerformance
+      monthlyPerformance: driverData.monthlyPerformance,
     };
-    
+
     const dataStr = JSON.stringify(exportData, null, 2);
-    const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
+    const dataUri = "data:application/json;charset=utf-8," + encodeURIComponent(dataStr);
     const exportFileDefaultName = `driver_${driverData.driver.id}_${new Date().toISOString()}.json`;
-    
-    const linkElement = document.createElement('a');
-    linkElement.setAttribute('href', dataUri);
-    linkElement.setAttribute('download', exportFileDefaultName);
+
+    const linkElement = document.createElement("a");
+    linkElement.setAttribute("href", dataUri);
+    linkElement.setAttribute("download", exportFileDefaultName);
     linkElement.click();
   };
 
   const getStatusColor = (status: string) => {
     switch (status?.toLowerCase()) {
-      case 'active':
-        return 'bg-green-500/20 text-green-400 border border-green-500/30';
-      case 'off-duty':
-        return 'bg-gray-500/20 text-gray-400 border border-gray-500/30';
-      case 'on-leave':
-        return 'bg-amber-500/20 text-amber-400 border border-amber-500/30';
-      case 'suspended':
-        return 'bg-rose-500/20 text-rose-400 border border-rose-500/30';
-      case 'terminated':
-        return 'bg-red-500/20 text-red-400 border border-red-500/30';
+      case "active":
+        return "bg-green-500/20 text-green-400 border border-green-500/30";
+      case "off-duty":
+        return "bg-gray-500/20 text-gray-400 border border-gray-500/30";
+      case "on-leave":
+        return "bg-amber-500/20 text-amber-400 border border-amber-500/30";
+      case "suspended":
+        return "bg-rose-500/20 text-rose-400 border border-rose-500/30";
+      case "terminated":
+        return "bg-red-500/20 text-red-400 border border-red-500/30";
       default:
-        return 'bg-gray-500/20 text-gray-400 border border-gray-500/30';
+        return "bg-gray-500/20 text-gray-400 border border-gray-500/30";
     }
   };
 
   const getStatusIcon = (status: string) => {
     switch (status?.toLowerCase()) {
-      case 'active':
+      case "active":
         return <CheckCircle className="w-4 h-4" />;
-      case 'off-duty':
+      case "off-duty":
         return <Clock className="w-4 h-4" />;
-      case 'on-leave':
+      case "on-leave":
         return <Calendar className="w-4 h-4" />;
-      case 'suspended':
+      case "suspended":
         return <AlertTriangle className="w-4 h-4" />;
-      case 'terminated':
+      case "terminated":
         return <XCircle className="w-4 h-4" />;
       default:
         return <UserCircle className="w-4 h-4" />;
     }
   };
 
-  const formatCurrency = (amount: number = 0) => {
-    return `KES ${amount.toLocaleString()}`;
-  };
+  const formatCurrency = (amount: number = 0) => `KES ${amount.toLocaleString()}`;
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric'
+  const formatDate = (dateString: string) =>
+    new Date(dateString).toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
     });
-  };
 
-  const filteredVehicles = availableVehicles.filter(vehicle =>
-    vehicle.plateNumber.toLowerCase().includes(searchVehicleTerm.toLowerCase()) ||
-    vehicle.model.toLowerCase().includes(searchVehicleTerm.toLowerCase())
+  const filteredVehicles = availableVehicles.filter(
+    (v) =>
+      v.plateNumber.toLowerCase().includes(searchVehicleTerm.toLowerCase()) ||
+      v.model.toLowerCase().includes(searchVehicleTerm.toLowerCase())
   );
 
-  // Show loading while Firebase initializes
   if (!firebaseReady) {
     return (
-      <div className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 flex items-center justify-center">
+      <div className="min-h-screen bg-linear-to-b from-slate-950 via-slate-900 to-slate-950 flex items-center justify-center">
         <div className="text-center">
           <Loader2 className="w-12 h-12 text-yellow-400 animate-spin mx-auto mb-4" />
           <p className="text-gray-400">Loading...</p>
@@ -577,7 +632,7 @@ function DriverDetailContent({ id }: { id: string }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 flex items-center justify-center">
+      <div className="min-h-screen bg-linear-to-b from-slate-950 via-slate-900 to-slate-950 flex items-center justify-center">
         <div className="text-center">
           <div className="relative">
             <Loader2 className="w-20 h-20 text-yellow-400 animate-spin mx-auto mb-4" />
@@ -591,16 +646,18 @@ function DriverDetailContent({ id }: { id: string }) {
 
   if (error || !driverData) {
     return (
-      <div className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 flex items-center justify-center">
+      <div className="min-h-screen bg-linear-to-b from-slate-950 via-slate-900 to-slate-950 flex items-center justify-center">
         <div className="text-center max-w-md">
           <div className="w-20 h-20 bg-rose-500/20 rounded-full flex items-center justify-center mx-auto mb-6">
             <AlertTriangle className="w-10 h-10 text-rose-400" />
           </div>
           <h2 className="text-2xl font-bold text-white mb-4">Driver Not Found</h2>
-          <p className="text-gray-400 mb-6">{error || 'The driver you are looking for does not exist'}</p>
+          <p className="text-gray-400 mb-6">
+            {error || "The driver you are looking for does not exist"}
+          </p>
           <Link
             href="/dashboards/admin/drivers"
-            className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-yellow-400 to-amber-500 text-black rounded-xl font-semibold hover:from-yellow-300 hover:to-amber-400 transition shadow-lg shadow-yellow-500/30"
+            className="inline-flex items-center gap-2 px-6 py-3 bg-linear-to-r from-yellow-400 to-amber-500 text-black rounded-xl font-semibold hover:from-yellow-300 hover:to-amber-400 transition shadow-lg shadow-yellow-500/30"
           >
             <ArrowLeft className="w-4 h-4" />
             Return to Drivers
@@ -611,10 +668,13 @@ function DriverDetailContent({ id }: { id: string }) {
   }
 
   const { driver, vehicle, stats, recentActivity, monthlyPerformance } = driverData;
-  const latestPerformance = driverData.performance && driverData.performance.length > 0 ? driverData.performance[0] : { tripsCount: 0, totalIncome: 0, rating: 0 };
+  const latestPerformance =
+    driverData.performance && driverData.performance.length > 0
+      ? driverData.performance[0]
+      : { tripsCount: 0, totalIncome: 0, rating: 0 };
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 text-white">
+    <div className="min-h-screen bg-linear-to-b from-slate-950 via-slate-900 to-slate-950 text-white">
       {/* Animated Background */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-20 left-10 w-96 h-96 bg-yellow-500/5 rounded-full blur-3xl animate-pulse will-change-transform"></div>
@@ -622,26 +682,33 @@ function DriverDetailContent({ id }: { id: string }) {
       </div>
 
       <div className="relative max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-        {/* Alerts */}
         {error && (
           <div className="mb-6 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl flex items-center justify-between animate-shake">
             <div className="flex items-center gap-3">
               <AlertTriangle className="w-5 h-5 text-rose-400" />
               <span className="text-sm text-rose-300">{error}</span>
             </div>
-            <button onClick={() => setError(null)} className="text-rose-400 hover:text-rose-300">
+            <button
+              onClick={() => setError(null)}
+              className="text-rose-400 hover:text-rose-300"
+              aria-label="Dismiss error"
+            >
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
-        
+
         {success && (
           <div className="mb-6 p-4 bg-green-500/10 border border-green-500/30 rounded-xl flex items-center justify-between animate-fadeIn">
             <div className="flex items-center gap-3">
               <CheckCircle className="w-5 h-5 text-green-400" />
               <span className="text-sm text-green-300">{success}</span>
             </div>
-            <button onClick={() => setSuccess(null)} className="text-green-400 hover:text-green-300">
+            <button
+              onClick={() => setSuccess(null)}
+              className="text-green-400 hover:text-green-300"
+              aria-label="Dismiss success"
+            >
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -660,9 +727,13 @@ function DriverDetailContent({ id }: { id: string }) {
               <div>
                 <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2 flex-wrap">
                   Driver Profile
-                  <span className={`px-3 py-1 rounded-full text-xs font-medium flex items-center gap-1 ${getStatusColor(driver.status)}`}>
+                  <span
+                    className={`px-3 py-1 rounded-full text-xs font-medium flex items-center gap-1 ${getStatusColor(
+                      driver.status
+                    )}`}
+                  >
                     {getStatusIcon(driver.status)}
-                    {driver.status?.replace('-', ' ').toUpperCase()}
+                    {driver.status?.replace("-", " ").toUpperCase()}
                   </span>
                 </h1>
                 <p className="text-xs sm:text-sm text-gray-500">Driver ID: {driver.id}</p>
@@ -692,31 +763,29 @@ function DriverDetailContent({ id }: { id: string }) {
           </div>
         </div>
 
-        {/* Main Content Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left Column - Driver Info */}
+          {/* Left Column */}
           <div className="space-y-6">
-            {/* Profile Card */}
             <div className="bg-slate-800/50 backdrop-blur-sm border border-yellow-500/20 rounded-2xl p-6">
               <div className="flex flex-col items-center text-center mb-6">
                 <div className="relative group">
-                  <div className="w-24 h-24 rounded-full bg-gradient-to-br from-yellow-400 to-amber-500 flex items-center justify-center overflow-hidden">
+                  <div className="w-24 h-24 rounded-full bg-linear-to-br from-yellow-400 to-amber-500 flex items-center justify-center overflow-hidden">
                     {driver.avatar ? (
-                      <img 
-                        src={driver.avatar} 
-                        alt={driver.name} 
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={driver.avatar}
+                        alt={driver.name}
                         className="w-full h-full rounded-full object-cover"
                       />
                     ) : (
                       <UserCircle className="w-16 h-16 text-black" />
                     )}
                   </div>
-                  
-                  {/* Camera button for photo upload */}
                   <button
                     onClick={handleOpenPhotoModal}
                     className="absolute -bottom-2 -right-2 p-2 bg-black/70 rounded-full hover:bg-yellow-500 transition backdrop-blur-sm"
                     title="Upload Photo"
+                    aria-label="Upload Photo"
                   >
                     <Camera className="w-4 h-4 text-white" />
                   </button>
@@ -730,13 +799,13 @@ function DriverDetailContent({ id }: { id: string }) {
               </div>
 
               <div className="space-y-4">
-                {/* Phone - Editable */}
+                {/* Phone */}
                 <div className="flex items-center justify-between p-3 bg-slate-700/30 rounded-xl border border-yellow-500/10 group">
                   <div className="flex items-center gap-3 flex-1">
                     <Phone className="w-5 h-5 text-yellow-400" />
                     <div className="flex-1">
                       <p className="text-xs text-gray-500">Phone</p>
-                      {editingField === 'phone' ? (
+                      {editingField === "phone" ? (
                         <div className="flex items-center gap-2 mt-1">
                           <input
                             type="tel"
@@ -746,28 +815,33 @@ function DriverDetailContent({ id }: { id: string }) {
                             autoFocus
                           />
                           <button
-                            onClick={() => handleUpdateField('phone', editValue)}
+                            onClick={() => handleUpdateField("phone", editValue)}
                             disabled={saving}
                             className="p-1 text-green-400 hover:bg-green-500/20 rounded"
+                            aria-label="Save phone"
                           >
                             <Save className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => setEditingField(null)}
                             className="p-1 text-rose-400 hover:bg-rose-500/20 rounded"
+                            aria-label="Cancel edit"
                           >
                             <X className="w-4 h-4" />
                           </button>
                         </div>
                       ) : (
                         <div className="flex items-center justify-between">
-                          <p className="text-sm font-medium">{driver.phone || 'Not provided'}</p>
+                          <p className="text-sm font-medium">
+                            {driver.phone || "Not provided"}
+                          </p>
                           <button
                             onClick={() => {
-                              setEditValue(driver.phone || '');
-                              setEditingField('phone');
+                              setEditValue(driver.phone || "");
+                              setEditingField("phone");
                             }}
                             className="opacity-0 group-hover:opacity-100 transition p-1 hover:bg-slate-600 rounded"
+                            aria-label="Edit phone"
                           >
                             <Edit2 className="w-3 h-3 text-gray-400" />
                           </button>
@@ -777,13 +851,13 @@ function DriverDetailContent({ id }: { id: string }) {
                   </div>
                 </div>
 
-                {/* License Number - Editable */}
+                {/* License */}
                 <div className="flex items-center justify-between p-3 bg-slate-700/30 rounded-xl border border-yellow-500/10 group">
                   <div className="flex items-center gap-3 flex-1">
                     <IdCard className="w-5 h-5 text-yellow-400" />
                     <div className="flex-1">
                       <p className="text-xs text-gray-500">License Number</p>
-                      {editingField === 'license' ? (
+                      {editingField === "license" ? (
                         <div className="flex items-center gap-2 mt-1">
                           <input
                             type="text"
@@ -793,15 +867,17 @@ function DriverDetailContent({ id }: { id: string }) {
                             autoFocus
                           />
                           <button
-                            onClick={() => handleUpdateField('licenseNumber', editValue)}
+                            onClick={() => handleUpdateField("licenseNumber", editValue)}
                             disabled={saving}
                             className="p-1 text-green-400 hover:bg-green-500/20 rounded"
+                            aria-label="Save license"
                           >
                             <Save className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => setEditingField(null)}
                             className="p-1 text-rose-400 hover:bg-rose-500/20 rounded"
+                            aria-label="Cancel edit"
                           >
                             <X className="w-4 h-4" />
                           </button>
@@ -812,9 +888,10 @@ function DriverDetailContent({ id }: { id: string }) {
                           <button
                             onClick={() => {
                               setEditValue(driver.licenseNumber);
-                              setEditingField('license');
+                              setEditingField("license");
                             }}
                             className="opacity-0 group-hover:opacity-100 transition p-1 hover:bg-slate-600 rounded"
+                            aria-label="Edit license"
                           >
                             <Edit2 className="w-3 h-3 text-gray-400" />
                           </button>
@@ -824,13 +901,13 @@ function DriverDetailContent({ id }: { id: string }) {
                   </div>
                 </div>
 
-                {/* Status - Editable */}
+                {/* Status */}
                 <div className="flex items-center justify-between p-3 bg-slate-700/30 rounded-xl border border-yellow-500/10 group">
                   <div className="flex items-center gap-3 flex-1">
                     <Activity className="w-5 h-5 text-yellow-400" />
                     <div className="flex-1">
                       <p className="text-xs text-gray-500">Status</p>
-                      {editingField === 'status' ? (
+                      {editingField === "status" ? (
                         <div className="flex items-center gap-2 mt-1">
                           <select
                             value={editValue}
@@ -844,28 +921,33 @@ function DriverDetailContent({ id }: { id: string }) {
                             <option value="terminated">Terminated</option>
                           </select>
                           <button
-                            onClick={() => handleUpdateField('status', editValue)}
+                            onClick={() => handleUpdateField("status", editValue)}
                             disabled={saving}
                             className="p-1 text-green-400 hover:bg-green-500/20 rounded"
+                            aria-label="Save status"
                           >
                             <Save className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => setEditingField(null)}
                             className="p-1 text-rose-400 hover:bg-rose-500/20 rounded"
+                            aria-label="Cancel edit"
                           >
                             <X className="w-4 h-4" />
                           </button>
                         </div>
                       ) : (
                         <div className="flex items-center justify-between">
-                          <p className="text-sm font-medium capitalize">{driver.status?.replace('-', ' ')}</p>
+                          <p className="text-sm font-medium capitalize">
+                            {driver.status?.replace("-", " ")}
+                          </p>
                           <button
                             onClick={() => {
                               setEditValue(driver.status);
-                              setEditingField('status');
+                              setEditingField("status");
                             }}
                             className="opacity-0 group-hover:opacity-100 transition p-1 hover:bg-slate-600 rounded"
+                            aria-label="Edit status"
                           >
                             <Edit2 className="w-3 h-3 text-gray-400" />
                           </button>
@@ -887,7 +969,9 @@ function DriverDetailContent({ id }: { id: string }) {
                 <div className="text-center p-3 bg-slate-700/30 rounded-xl border border-yellow-500/10">
                   <Star className="w-5 h-5 text-yellow-400 mx-auto mb-2" />
                   <p className="text-xs text-gray-500">Rating</p>
-                  <p className="text-xl font-bold">{latestPerformance.rating?.toFixed(1) || '0.0'}</p>
+                  <p className="text-xl font-bold">
+                    {latestPerformance.rating?.toFixed(1) || "0.0"}
+                  </p>
                 </div>
                 <div className="text-center p-3 bg-slate-700/30 rounded-xl border border-yellow-500/10">
                   <Activity className="w-5 h-5 text-blue-400 mx-auto mb-2" />
@@ -897,7 +981,9 @@ function DriverDetailContent({ id }: { id: string }) {
                 <div className="text-center p-3 bg-slate-700/30 rounded-xl border border-yellow-500/10 col-span-2">
                   <CircleDollarSign className="w-5 h-5 text-green-400 mx-auto mb-2" />
                   <p className="text-xs text-gray-500">Total Revenue</p>
-                  <p className="text-xl font-bold text-green-400">{formatCurrency(stats.allTime.income)}</p>
+                  <p className="text-xl font-bold text-green-400">
+                    {formatCurrency(stats.allTime.income)}
+                  </p>
                 </div>
               </div>
             </div>
@@ -911,7 +997,9 @@ function DriverDetailContent({ id }: { id: string }) {
               <div className="space-y-3">
                 <div className="flex justify-between items-center">
                   <span className="text-gray-400">Income</span>
-                  <span className="text-green-400 font-semibold">{formatCurrency(stats.month.income)}</span>
+                  <span className="text-green-400 font-semibold">
+                    {formatCurrency(stats.month.income)}
+                  </span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-gray-400">Trips</span>
@@ -919,12 +1007,16 @@ function DriverDetailContent({ id }: { id: string }) {
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-gray-400">Expenses</span>
-                  <span className="text-rose-400">{formatCurrency(stats.month.expenses)}</span>
+                  <span className="text-rose-400">
+                    {formatCurrency(stats.month.expenses)}
+                  </span>
                 </div>
                 <div className="pt-2 border-t border-yellow-500/20">
                   <div className="flex justify-between items-center font-semibold">
                     <span>Net Profit</span>
-                    <span className="text-yellow-400">{formatCurrency(stats.month.income - stats.month.expenses)}</span>
+                    <span className="text-yellow-400">
+                      {formatCurrency(stats.month.income - stats.month.expenses)}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -933,9 +1025,8 @@ function DriverDetailContent({ id }: { id: string }) {
 
           {/* Middle & Right Columns */}
           <div className="lg:col-span-2 space-y-6">
-            {/* Assigned Vehicle */}
             {vehicle ? (
-              <div className="bg-gradient-to-br from-yellow-500/10 to-amber-600/10 backdrop-blur-sm border border-yellow-500/20 rounded-2xl p-6">
+              <div className="bg-linear-to-br from-yellow-500/10 to-amber-600/10 backdrop-blur-sm border border-yellow-500/20 rounded-2xl p-6">
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-lg font-semibold flex items-center gap-2">
                     <Car className="w-5 h-5 text-yellow-400" />
@@ -970,7 +1061,9 @@ function DriverDetailContent({ id }: { id: string }) {
                       </div>
                       <div className="flex justify-between text-sm">
                         <span className="text-gray-500">Total Distance</span>
-                        <span className="font-medium">{vehicle.totalDistance.toLocaleString()} km</span>
+                        <span className="font-medium">
+                          {vehicle.totalDistance.toLocaleString()} km
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -980,8 +1073,12 @@ function DriverDetailContent({ id }: { id: string }) {
                         <Gauge className="w-4 h-4 text-yellow-400" />
                         <span className="text-sm font-medium">Vehicle Stats</span>
                       </div>
-                      <p className="text-2xl font-bold">{formatCurrency(vehicle.totalEarnings)}</p>
-                      <p className="text-xs text-gray-500">Total earnings from this vehicle</p>
+                      <p className="text-2xl font-bold">
+                        {formatCurrency(vehicle.totalEarnings)}
+                      </p>
+                      <p className="text-xs text-gray-500">
+                        Total earnings from this vehicle
+                      </p>
                     </div>
                     <button
                       onClick={() => handleAssignVehicle(null)}
@@ -1007,14 +1104,13 @@ function DriverDetailContent({ id }: { id: string }) {
               </div>
             )}
 
-            {/* Recent Trips */}
             <div className="bg-slate-800/50 backdrop-blur-sm border border-yellow-500/20 rounded-2xl p-6">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-lg font-semibold flex items-center gap-2">
                   <FileText className="w-5 h-5 text-yellow-400" />
                   Recent Trips
                 </h3>
-                <Link 
+                <Link
                   href={`/dashboards/admin/drivers/${id}/trips`}
                   className="text-sm text-yellow-400 hover:text-yellow-300"
                 >
@@ -1024,26 +1120,37 @@ function DriverDetailContent({ id }: { id: string }) {
 
               {recentActivity.trips && recentActivity.trips.length > 0 ? (
                 <div className="space-y-3">
-                  {recentActivity.trips.slice(0, 5).map((trip: any) => (
-                    <div key={trip.id} className="p-3 bg-slate-700/30 rounded-xl border border-yellow-500/10 hover:border-yellow-500/30 transition">
+                  {recentActivity.trips.slice(0, 5).map((trip) => (
+                    <div
+                      key={trip.id}
+                      className="p-3 bg-slate-700/30 rounded-xl border border-yellow-500/10 hover:border-yellow-500/30 transition"
+                    >
                       <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-2">
                           <MapPin className="w-4 h-4 text-yellow-400" />
-                          <span className="text-sm font-medium">{trip.from || 'Unknown'} → {trip.to || 'Unknown'}</span>
+                          <span className="text-sm font-medium">
+                            {trip.from || "Unknown"} → {trip.to || "Unknown"}
+                          </span>
                         </div>
-                        <span className={`px-2 py-1 rounded-full text-xs ${
-                          trip.status === 'COMPLETED' 
-                            ? 'bg-green-500/20 text-green-400' 
-                            : trip.status === 'IN_PROGRESS'
-                            ? 'bg-amber-500/20 text-amber-400'
-                            : 'bg-gray-500/20 text-gray-400'
-                        }`}>
-                          {trip.status?.replace('_', ' ')}
+                        <span
+                          className={`px-2 py-1 rounded-full text-xs ${
+                            trip.status === "COMPLETED"
+                              ? "bg-green-500/20 text-green-400"
+                              : trip.status === "IN_PROGRESS"
+                              ? "bg-amber-500/20 text-amber-400"
+                              : "bg-gray-500/20 text-gray-400"
+                          }`}
+                        >
+                          {trip.status?.replace("_", " ")}
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-sm text-gray-400">
-                        <span>{formatDate(trip.date)} · {trip.distance || 0} km</span>
-                        <span className="text-yellow-400">{formatCurrency(trip.fare || 0)}</span>
+                        <span>
+                          {formatDate(trip.date)} · {trip.distance || 0} km
+                        </span>
+                        <span className="text-yellow-400">
+                          {formatCurrency(trip.fare || 0)}
+                        </span>
                       </div>
                     </div>
                   ))}
@@ -1053,7 +1160,6 @@ function DriverDetailContent({ id }: { id: string }) {
               )}
             </div>
 
-            {/* Monthly Performance Chart */}
             {monthlyPerformance && monthlyPerformance.length > 0 && (
               <div className="bg-slate-800/50 backdrop-blur-sm border border-yellow-500/20 rounded-2xl p-6">
                 <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
@@ -1061,12 +1167,17 @@ function DriverDetailContent({ id }: { id: string }) {
                   Monthly Performance
                 </h3>
                 <div className="space-y-2">
-                  {monthlyPerformance.slice(0, 6).map((perf: any, index: number) => (
-                    <div key={index} className="flex items-center justify-between p-2 hover:bg-slate-700/30 rounded-lg transition">
+                  {monthlyPerformance.slice(0, 6).map((perf, index) => (
+                    <div
+                      key={index}
+                      className="flex items-center justify-between p-2 hover:bg-slate-700/30 rounded-lg transition"
+                    >
                       <span className="text-sm text-gray-400">{perf.month}</span>
                       <div className="flex items-center gap-4">
                         <span className="text-sm">{perf.trips} trips</span>
-                        <span className="text-sm text-green-400">{formatCurrency(perf.income)}</span>
+                        <span className="text-sm text-green-400">
+                          {formatCurrency(perf.income)}
+                        </span>
                       </div>
                     </div>
                   ))}
@@ -1080,10 +1191,10 @@ function DriverDetailContent({ id }: { id: string }) {
       {/* Photo Upload Modal */}
       {showPhotoModal && (
         <div className="fixed inset-0 bg-black/90 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-gradient-to-b from-slate-900 to-slate-950 rounded-2xl border border-yellow-500/20 max-w-md w-full p-6">
+          <div className="bg-linear-to-b from-slate-900 to-slate-950 rounded-2xl border border-yellow-500/20 max-w-md w-full p-6">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-gradient-to-br from-yellow-400 to-amber-500 rounded-lg flex items-center justify-center">
+                <div className="w-10 h-10 bg-linear-to-br from-yellow-400 to-amber-500 rounded-lg flex items-center justify-center">
                   <Camera className="w-5 h-5 text-black" />
                 </div>
                 <div>
@@ -1091,7 +1202,7 @@ function DriverDetailContent({ id }: { id: string }) {
                   <p className="text-xs text-gray-400">{driver.name}</p>
                 </div>
               </div>
-              <button 
+              <button
                 onClick={() => {
                   setShowPhotoModal(false);
                   setSelectedFile(null);
@@ -1099,17 +1210,18 @@ function DriverDetailContent({ id }: { id: string }) {
                   setError(null);
                 }}
                 className="p-1 hover:bg-slate-800 rounded-lg transition"
+                aria-label="Close modal"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Current Photo */}
             {driver.avatar && (
               <div className="mb-4">
                 <p className="text-sm text-gray-400 mb-2">Current Photo</p>
                 <div className="relative w-24 h-24 mx-auto">
                   <div className="w-24 h-24 rounded-full bg-slate-800 border-2 border-yellow-500/30 overflow-hidden">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={driver.avatar}
                       alt={driver.name}
@@ -1121,6 +1233,7 @@ function DriverDetailContent({ id }: { id: string }) {
                     disabled={uploadingPhoto}
                     className="absolute -top-2 -right-2 p-1.5 bg-rose-500/90 rounded-full hover:bg-rose-500 transition"
                     title="Remove photo"
+                    aria-label="Remove photo"
                   >
                     <Trash2 className="w-3 h-3 text-white" />
                   </button>
@@ -1128,8 +1241,7 @@ function DriverDetailContent({ id }: { id: string }) {
               </div>
             )}
 
-            {/* Upload New Photo */}
-            <div 
+            <div
               className="border-2 border-dashed border-yellow-500/20 rounded-xl p-6 text-center hover:border-yellow-400/50 transition cursor-pointer"
               onClick={() => fileInputRef.current?.click()}
             >
@@ -1143,6 +1255,7 @@ function DriverDetailContent({ id }: { id: string }) {
               {imagePreview ? (
                 <div className="relative">
                   <div className="relative w-32 h-32 mx-auto rounded-full overflow-hidden bg-slate-800">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={imagePreview}
                       alt="Preview"
@@ -1154,9 +1267,10 @@ function DriverDetailContent({ id }: { id: string }) {
                       e.stopPropagation();
                       setSelectedFile(null);
                       setImagePreview(null);
-                      if (fileInputRef.current) fileInputRef.current.value = '';
+                      if (fileInputRef.current) fileInputRef.current.value = "";
                     }}
                     className="absolute top-0 right-0 p-1 bg-rose-500/80 rounded-full hover:bg-rose-500 transition"
+                    aria-label="Remove preview"
                   >
                     <X className="w-3 h-3 text-white" />
                   </button>
@@ -1165,7 +1279,9 @@ function DriverDetailContent({ id }: { id: string }) {
                 <>
                   <Upload className="w-10 h-10 text-yellow-400/50 mx-auto mb-3" />
                   <p className="text-sm text-gray-400">Click to upload photo</p>
-                  <p className="text-xs text-gray-500 mt-1">JPEG, PNG, WebP up to 5MB</p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    JPEG, PNG, WebP up to 5MB
+                  </p>
                 </>
               )}
             </div>
@@ -1184,7 +1300,7 @@ function DriverDetailContent({ id }: { id: string }) {
               <button
                 onClick={handleUploadPhoto}
                 disabled={uploadingPhoto || !selectedFile}
-                className="flex-1 px-4 py-2 bg-gradient-to-r from-yellow-400 to-amber-500 text-black rounded-xl font-medium hover:from-yellow-300 hover:to-amber-400 transition flex items-center justify-center gap-2 disabled:opacity-50"
+                className="flex-1 px-4 py-2 bg-linear-to-r from-yellow-400 to-amber-500 text-black rounded-xl font-medium hover:from-yellow-300 hover:to-amber-400 transition flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {uploadingPhoto ? (
                   <>
@@ -1206,26 +1322,31 @@ function DriverDetailContent({ id }: { id: string }) {
       {/* Vehicle Assignment Modal */}
       {showVehicleModal && (
         <div className="fixed inset-0 bg-black/90 backdrop-blur-md z-50 flex items-center justify-center p-4 overflow-y-auto animate-fadeIn">
-          <div className="bg-gradient-to-b from-slate-900 to-slate-950 rounded-2xl border border-yellow-500/20 max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+          <div className="bg-linear-to-b from-slate-900 to-slate-950 rounded-2xl border border-yellow-500/20 max-w-2xl w-full max-h-[90vh] overflow-y-auto">
             <div className="sticky top-0 bg-slate-900/95 backdrop-blur-sm border-b border-yellow-500/20 p-6">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 bg-gradient-to-br from-yellow-400 to-amber-500 rounded-xl flex items-center justify-center">
+                  <div className="w-12 h-12 bg-linear-to-br from-yellow-400 to-amber-500 rounded-xl flex items-center justify-center">
                     <Car className="w-6 h-6 text-black" />
                   </div>
                   <div>
                     <h2 className="text-xl font-bold text-white">Assign Vehicle</h2>
-                    <p className="text-sm text-gray-400">Select a vehicle to assign to {driver.name}</p>
+                    <p className="text-sm text-gray-400">
+                      Select a vehicle to assign to {driver.name}
+                    </p>
                   </div>
                 </div>
-                <button onClick={() => setShowVehicleModal(false)} className="p-2 hover:bg-slate-800 rounded-lg transition">
+                <button
+                  onClick={() => setShowVehicleModal(false)}
+                  className="p-2 hover:bg-slate-800 rounded-lg transition"
+                  aria-label="Close modal"
+                >
                   <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
 
             <div className="p-6">
-              {/* Search */}
               <div className="relative mb-4">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                 <input
@@ -1237,8 +1358,7 @@ function DriverDetailContent({ id }: { id: string }) {
                 />
               </div>
 
-              {/* Vehicle List */}
-              <div className="space-y-2 max-h-[400px] overflow-y-auto">
+              <div className="space-y-2 max-h-100 overflow-y-auto">
                 {filteredVehicles.length === 0 ? (
                   <div className="text-center py-8">
                     <Car className="w-12 h-12 text-gray-600 mx-auto mb-3" />
@@ -1251,21 +1371,21 @@ function DriverDetailContent({ id }: { id: string }) {
                     </Link>
                   </div>
                 ) : (
-                  filteredVehicles.map((vehicle) => {
-                    const isCurrentlyAssigned = vehicle.driverId === id;
-                    const isAssignedToOther = !!(vehicle.driverId && vehicle.driverId !== id);
-                    
+                  filteredVehicles.map((v) => {
+                    const isCurrentlyAssigned = v.driverId === id;
+                    const isAssignedToOther = !!(v.driverId && v.driverId !== id);
+
                     return (
                       <button
-                        key={vehicle.id}
-                        onClick={() => handleAssignVehicle(vehicle.id)}
+                        key={v.id}
+                        onClick={() => handleAssignVehicle(v.id)}
                         disabled={isAssignedToOther}
                         className={`w-full text-left p-4 rounded-xl border transition-all ${
                           isCurrentlyAssigned
-                            ? 'border-yellow-400 bg-yellow-500/10 cursor-not-allowed opacity-75'
+                            ? "border-yellow-400 bg-yellow-500/10 cursor-not-allowed opacity-75"
                             : isAssignedToOther
-                            ? 'border-gray-600 bg-gray-800/50 opacity-50 cursor-not-allowed'
-                            : 'border-yellow-500/20 bg-slate-800/50 hover:border-yellow-400/50 hover:bg-slate-800'
+                            ? "border-gray-600 bg-gray-800/50 opacity-50 cursor-not-allowed"
+                            : "border-yellow-500/20 bg-slate-800/50 hover:border-yellow-400/50 hover:bg-slate-800"
                         }`}
                       >
                         <div className="flex items-center gap-3">
@@ -1274,19 +1394,23 @@ function DriverDetailContent({ id }: { id: string }) {
                           </div>
                           <div className="flex-1">
                             <div className="flex items-center justify-between">
-                              <p className="font-medium text-white">{vehicle.plateNumber}</p>
+                              <p className="font-medium text-white">{v.plateNumber}</p>
                               {isCurrentlyAssigned && (
-                                <span className="text-xs text-yellow-400">Currently Assigned</span>
+                                <span className="text-xs text-yellow-400">
+                                  Currently Assigned
+                                </span>
                               )}
                               {isAssignedToOther && (
-                                <span className="text-xs text-gray-500">Assigned to another driver</span>
+                                <span className="text-xs text-gray-500">
+                                  Assigned to another driver
+                                </span>
                               )}
                             </div>
-                            <p className="text-sm text-gray-400">{vehicle.model}</p>
+                            <p className="text-sm text-gray-400">{v.model}</p>
                             <div className="flex items-center gap-3 mt-1 text-xs text-gray-500">
                               <span className="flex items-center gap-1">
                                 <Users className="w-3 h-3" />
-                                {vehicle.capacity} seats
+                                {v.capacity} seats
                               </span>
                             </div>
                           </div>
@@ -1303,17 +1427,42 @@ function DriverDetailContent({ id }: { id: string }) {
 
       <style jsx>{`
         @keyframes pulse {
-          0%, 100% { opacity: 0.5; transform: scale(1); }
-          50% { opacity: 1; transform: scale(1.05); }
+          0%,
+          100% {
+            opacity: 0.5;
+            transform: scale(1);
+          }
+          50% {
+            opacity: 1;
+            transform: scale(1.05);
+          }
         }
         @keyframes fadeIn {
-          from { opacity: 0; }
-          to { opacity: 1; }
+          from {
+            opacity: 0;
+          }
+          to {
+            opacity: 1;
+          }
         }
         @keyframes shake {
-          0%, 100% { transform: translateX(0); }
-          10%, 30%, 50%, 70%, 90% { transform: translateX(-2px); }
-          20%, 40%, 60%, 80% { transform: translateX(2px); }
+          0%,
+          100% {
+            transform: translateX(0);
+          }
+          10%,
+          30%,
+          50%,
+          70%,
+          90% {
+            transform: translateX(-2px);
+          }
+          20%,
+          40%,
+          60%,
+          80% {
+            transform: translateX(2px);
+          }
         }
         .animate-pulse {
           animation: pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
@@ -1337,7 +1486,7 @@ function DriverDetailContent({ id }: { id: string }) {
 
 function DriverDetailFallback() {
   return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 flex items-center justify-center">
+    <div className="min-h-screen bg-linear-to-b from-slate-950 via-slate-900 to-slate-950 flex items-center justify-center">
       <div className="text-center">
         <Loader2 className="w-12 h-12 text-yellow-400 animate-spin mx-auto mb-4" />
         <p className="text-gray-400">Loading driver details...</p>
@@ -1346,9 +1495,13 @@ function DriverDetailFallback() {
   );
 }
 
-export default function DriverDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export default function DriverDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
   const { id } = React.use(params);
-  
+
   return (
     <Suspense fallback={<DriverDetailFallback />}>
       <DriverDetailContent id={id} />

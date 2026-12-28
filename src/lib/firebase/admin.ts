@@ -1,5 +1,7 @@
 // src/lib/firebase/admin.ts
 import admin from 'firebase-admin';
+import { getFirestore } from 'firebase-admin/firestore';
+
 
 // Flag to track if Firebase Admin is initialized
 let isFirebaseAdminInitialized = false;
@@ -315,6 +317,7 @@ export async function verifyAuthFromCookie(request: Request) {
     } as const;
   }
 }
+export const db = getFirestore();
 
 // ============================================================
 // hasRole
