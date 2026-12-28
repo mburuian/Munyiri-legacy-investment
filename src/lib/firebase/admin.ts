@@ -1,7 +1,6 @@
 // src/lib/firebase/admin.ts
 import admin from 'firebase-admin';
-import { getFirestore } from 'firebase-admin/firestore';
-
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 
 // Flag to track if Firebase Admin is initialized
 let isFirebaseAdminInitialized = false;
@@ -35,14 +34,20 @@ try {
         credential: admin.credential.cert(serviceAccount),
       });
 
-      isFirebaseAdminInitialized = true;
-      console.log('✅ Firebase Admin initialized successfully');
+      console.log('✅ Firebase Admin initialized with service account');
     } else {
+      // IMPORTANT: always call initializeApp(), even without credentials.
+      // Otherwise getFirestore() throws at import time and crashes the build
+      // for any route that imports `db`.
+      // Without credentials, auth/DB calls will fail at runtime in production,
+      // but the build succeeds and dev fallbacks still work.
+      admin.initializeApp();
       console.warn(
-        '⚠️ FIREBASE_SERVICE_ACCOUNT_KEY missing — falling back to mock auth in development'
+        '⚠️ FIREBASE_SERVICE_ACCOUNT_KEY missing — initialized without credentials'
       );
-      isFirebaseAdminInitialized = true;
     }
+
+    isFirebaseAdminInitialized = true;
   } else {
     isFirebaseAdminInitialized = true;
     console.log('✅ Firebase Admin already initialized');
@@ -50,6 +55,20 @@ try {
 } catch (error) {
   console.error('❌ Firebase Admin initialization error:', error);
 }
+
+// ============================================================
+// Lazy Firestore instance
+// Safe to import even if initialization failed — the error surfaces
+// only when a route actually calls db.collection(...) etc.
+// ============================================================
+let _db: Firestore | null = null;
+export const db = new Proxy({} as Firestore, {
+  get(_target, prop, receiver) {
+    if (!_db) _db = getFirestore();
+    const value = Reflect.get(_db, prop, receiver);
+    return typeof value === 'function' ? value.bind(_db) : value;
+  },
+});
 
 // ============================================================
 // verifyAuth — Bearer token verification (kept for existing routes)
@@ -317,7 +336,6 @@ export async function verifyAuthFromCookie(request: Request) {
     } as const;
   }
 }
-export const db = getFirestore();
 
 // ============================================================
 // hasRole
